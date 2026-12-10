@@ -8,7 +8,11 @@ plugins {
 
 android {
     namespace = "dev.azagra.tvlauncher"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.azagra.tvlauncher"
