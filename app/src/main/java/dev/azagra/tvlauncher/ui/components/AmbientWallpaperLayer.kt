@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -131,7 +132,7 @@ fun AmbientWallpaperLayer(
             when (current) {
                 is WallpaperTarget.Backdrop -> FullScreenBackdrop(current.url)
                 is WallpaperTarget.PosterCollage -> DiagonalPosterCollage(current.posterUrls)
-                is WallpaperTarget.BrandFallback -> Box(Modifier.fillMaxSize())
+                is WallpaperTarget.BrandFallback -> AmbientBrandWallpaper(current.banner)
             }
         }
     }
@@ -255,6 +256,56 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
                     Brush.horizontalGradient(
                         0.0f to WallpaperBase.copy(alpha = 0.92f),
                         0.40f to WallpaperBase.copy(alpha = 0.55f),
+                        0.78f to Color.Transparent,
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
+    }
+}
+
+/**
+ * Fallback ambiental de marca sin recuadro ni botón "Abrir aplicación":
+ * sitúa el arte oficial de la app de forma tenue en la zona superior derecha (estilo build06/build07 llevado al fondo),
+ * fundido suavemente en todos sus bordes sobre el fondo #0B0E11 para proteger barra superior y dock.
+ */
+@Composable
+private fun AmbientBrandWallpaper(banner: ImageBitmap?) {
+    if (banner == null) return
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            bitmap = banner,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .fillMaxWidth(0.76f)
+                .fillMaxHeight(0.74f)
+                .graphicsLayer { alpha = 0.30f },
+        )
+        // Fundido vertical: protege TopBar arriba y desvanece suavemente hacia el dock abajo.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to WallpaperBase.copy(alpha = 0.72f),
+                        0.24f to WallpaperBase.copy(alpha = 0.22f),
+                        0.55f to WallpaperBase.copy(alpha = 0.72f),
+                        0.74f to WallpaperBase.copy(alpha = 0.96f),
+                        1.0f to WallpaperBase,
+                    ),
+                ),
+        )
+        // Fundido lateral izquierdo continuo (sin cortes verticales).
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to WallpaperBase,
+                        0.24f to WallpaperBase,
+                        0.48f to WallpaperBase.copy(alpha = 0.65f),
                         0.78f to Color.Transparent,
                         1.0f to Color.Transparent,
                     ),
