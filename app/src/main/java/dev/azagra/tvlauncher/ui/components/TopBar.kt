@@ -1,0 +1,135 @@
+package dev.azagra.tvlauncher.ui.components
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NetworkWifi1Bar
+import androidx.compose.material.icons.rounded.NetworkWifi2Bar
+import androidx.compose.material.icons.rounded.NetworkWifi3Bar
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsEthernet
+import androidx.compose.material.icons.rounded.SignalWifi0Bar
+import androidx.compose.material.icons.rounded.SignalWifi4Bar
+import androidx.compose.material.icons.rounded.SignalWifiOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.data.ClockState
+import dev.azagra.tvlauncher.data.NavTab
+import dev.azagra.tvlauncher.data.NetworkState
+import dev.azagra.tvlauncher.ui.theme.TvColors
+
+/**
+ * Barra superior limpia: píldoras de navegación a la izquierda; a la derecha SOLO red + hora.
+ */
+@Composable
+fun TopBar(
+    tab: NavTab,
+    network: NetworkState,
+    clock: ClockState,
+    onTab: (NavTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 48.dp, vertical = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            NavPill(Icons.Rounded.Home, stringResource(R.string.nav_home), tab == NavTab.HOME) { onTab(NavTab.HOME) }
+            NavPill(Icons.Rounded.Apps, stringResource(R.string.nav_apps), tab == NavTab.APPS) { onTab(NavTab.APPS) }
+            NavPill(Icons.Rounded.Settings, stringResource(R.string.nav_settings), tab == NavTab.SETTINGS) { onTab(NavTab.SETTINGS) }
+        }
+        Spacer(Modifier.weight(1f))
+        NetworkIndicator(network)
+        Spacer(Modifier.width(20.dp))
+        Text(
+            text = clock.formattedTime,
+            style = MaterialTheme.typography.titleLarge,
+            color = TvColors.OnSurface,
+        )
+    }
+}
+
+@Composable
+private fun NavPill(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    // Spring expresivo; el estado (State) se lee solo en graphicsLayer/drawBehind => sin recomposiciones por frame.
+    val scale = animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "pillScale",
+    )
+    val fill = animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "pillFill",
+    )
+    val idle = if (selected) TvColors.Surface3 else Color.Transparent
+    val contentColor = if (focused) TvColors.Background else if (selected) TvColors.OnSurface else TvColors.OnSurfaceVariant
+    Row(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(CircleShape)
+            .drawBehind {
+                drawRect(idle)
+                drawRect(TvColors.OnSurface.copy(alpha = fill.value))
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, color = contentColor)
+    }
+}
+
+@Composable
+private fun NetworkIndicator(network: NetworkState) {
+    val (icon, desc) = when (network) {
+        NetworkState.Ethernet -> Icons.Rounded.SettingsEthernet to stringResource(R.string.network_ethernet)
+        NetworkState.Disconnected -> Icons.Rounded.SignalWifiOff to stringResource(R.string.network_disconnected)
+        is NetworkState.Wifi -> when (network.level) {
+            0 -> Icons.Rounded.SignalWifi0Bar
+            1 -> Icons.Rounded.NetworkWifi1Bar
+            2 -> Icons.Rounded.NetworkWifi2Bar
+            3 -> Icons.Rounded.NetworkWifi3Bar
+            else -> Icons.Rounded.SignalWifi4Bar
+        } to stringResource(R.string.network_wifi)
+    }
+    Icon(icon, contentDescription = desc, tint = TvColors.OnSurface, modifier = Modifier.size(28.dp))
+}

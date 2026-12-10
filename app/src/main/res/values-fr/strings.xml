@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lanceur TV</string>
+    <string name="nav_home">Accueil</string>
+    <string name="nav_apps">Applications</string>
+    <string name="nav_settings">Paramètres</string>
+    <string name="action_open">Ouvrir</string>
+    <string name="action_pin">Épingler à l\'accueil</string>
+    <string name="action_unpin">Désépingler</string>
+    <string name="action_move_left">Déplacer à gauche</string>
+    <string name="action_move_right">Déplacer à droite</string>
+    <string name="action_app_info">Infos sur l\'application</string>
+    <string name="action_uninstall">Désinstaller</string>
+    <string name="preview_continue_watching">Reprendre la lecture</string>
+    <string name="preview_latest">Derniers ajouts</string>
+    <string name="preview_open_app">Ouvrir l\'application</string>
+    <string name="apps_empty">Aucune application trouvée</string>
+    <string name="favorites_empty">Épinglez vos applications favorites depuis l\'onglet Applications</string>
+    <string name="settings_title">Réglages rapides</string>
+    <string name="settings_system">Paramètres système</string>
+    <string name="settings_display">Affichage</string>
+    <string name="settings_wifi">Wi-Fi</string>
+    <string name="settings_all_apps">Gérer toutes les applications</string>
+    <string name="settings_icon_style">Style du conteneur d\'icônes</string>
+    <string name="style_rounded">Arrondi</string>
+    <string name="style_squircle">Squircle</string>
+    <string name="style_classic">Classique</string>
+    <string name="settings_show_preview">Aperçu du contenu</string>
+    <string name="settings_show_non_tv">Afficher les applications non TV</string>
+    <string name="settings_export">Exporter les paramètres</string>
+    <string name="settings_import">Importer les paramètres</string>
+    <string name="settings_export_ok">Paramètres exportés vers %1$s</string>
+    <string name="settings_export_error">Impossible d\'exporter les paramètres</string>
+    <string name="settings_import_ok">Paramètres importés</string>
+    <string name="settings_import_error">Impossible d\'importer les paramètres</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_disconnected">Aucune connexion</string>
+    <string name="settings_on">Activé</string>
+    <string name="settings_off">Désactivé</string>
+</resources>

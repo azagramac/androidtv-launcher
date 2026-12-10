@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TVランチャー</string>
+    <string name="nav_home">ホーム</string>
+    <string name="nav_apps">アプリ</string>
+    <string name="nav_settings">設定</string>
+    <string name="action_open">開く</string>
+    <string name="action_pin">ホームに固定</string>
+    <string name="action_unpin">固定を解除</string>
+    <string name="action_move_left">左に移動</string>
+    <string name="action_move_right">右に移動</string>
+    <string name="action_app_info">アプリ情報</string>
+    <string name="action_uninstall">アンインストール</string>
+    <string name="preview_continue_watching">続きを見る</string>
+    <string name="preview_latest">新着コンテンツ</string>
+    <string name="preview_open_app">アプリを開く</string>
+    <string name="apps_empty">アプリが見つかりません</string>
+    <string name="favorites_empty">「アプリ」タブからお気に入りのアプリを固定してください</string>
+    <string name="settings_title">クイック設定</string>
+    <string name="settings_system">システム設定</string>
+    <string name="settings_display">ディスプレイ</string>
+    <string name="settings_wifi">Wi-Fi</string>
+    <string name="settings_all_apps">すべてのアプリを管理</string>
+    <string name="settings_icon_style">アイコンコンテナのスタイル</string>
+    <string name="style_rounded">角丸</string>
+    <string name="style_squircle">スクワークル</string>
+    <string name="style_classic">クラシック</string>
+    <string name="settings_show_preview">コンテンツのプレビュー</string>
+    <string name="settings_show_non_tv">TV非対応アプリを表示</string>
+    <string name="settings_export">設定をエクスポート</string>
+    <string name="settings_import">設定をインポート</string>
+    <string name="settings_export_ok">設定を %1$s にエクスポートしました</string>
+    <string name="settings_export_error">設定をエクスポートできませんでした</string>
+    <string name="settings_import_ok">設定をインポートしました</string>
+    <string name="settings_import_error">設定をインポートできませんでした</string>
+    <string name="network_ethernet">イーサネット</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_disconnected">接続なし</string>
+    <string name="settings_on">オン</string>
+    <string name="settings_off">オフ</string>
+</resources>

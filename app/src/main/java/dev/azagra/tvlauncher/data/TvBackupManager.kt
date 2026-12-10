@@ -1,0 +1,67 @@
+package dev.azagra.tvlauncher.data
+
+import android.content.Context
+import android.os.Environment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+object TvBackupManager {
+    const val APP_ID = "dev.azagra.tvlauncher"
+    const val VERSION = 1
+    const val FILE_NAME = "tv_launcher_backup.json"
+    private const val MAX_BYTES = 256 * 1024
+
+    fun encode(s: TvLauncherSettings): String {
+        val pinned = JSONArray().also { a -> s.pinnedPackages.forEach { a.put(it) } }
+        return JSONObject()
+            .put("app", APP_ID)
+            .put("version", VERSION)
+            .put("iconStyle", s.iconStyle.name)
+            .put("showContentPreview", s.showContentPreview)
+            .put("showNonTvApps", s.showNonTvApps)
+            .put("pinned", pinned)
+            .toString(2)
+    }
+
+    /** Devuelve null si el JSON es inválido o pertenece a otra app/versión. */
+    fun decode(raw: String): TvLauncherSettings? {
+        if (raw.length > MAX_BYTES) return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (o.optString("app") != APP_ID || o.optInt("version", -1) != VERSION) return null
+        val style = runCatching { IconContainerStyle.valueOf(o.getString("iconStyle")) }.getOrNull()
+            ?: return null
+        val arr = o.optJSONArray("pinned") ?: return null
+        val pinned = (0 until arr.length()).map { arr.getString(it) }.filter { it.isNotBlank() }.distinct()
+        return TvLauncherSettings(
+            iconStyle = style,
+            showContentPreview = o.optBoolean("showContentPreview", true),
+            showNonTvApps = o.optBoolean("showNonTvApps", false),
+            pinnedPackages = pinned,
+        )
+    }
+
+    private fun file(context: Context): File {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
+        return File(dir, FILE_NAME)
+    }
+
+    /** Devuelve la ruta escrita o null si falla. Siempre en Dispatchers.IO. */
+    suspend fun export(context: Context, s: TvLauncherSettings): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = file(context.applicationContext)
+            f.parentFile?.mkdirs()
+            f.writeText(encode(s))
+            f.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun import(context: Context): TvLauncherSettings? = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = file(context.applicationContext)
+            if (f.exists() && f.length() <= MAX_BYTES) decode(f.readText()) else null
+        }.getOrNull()
+    }
+}

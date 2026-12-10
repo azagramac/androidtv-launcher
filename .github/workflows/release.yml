@@ -1,0 +1,486 @@
+name: 📺 Build APK
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag override'
+        required: false
+        type: string
+        default: ''
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.console=plain -Dorg.gradle.warning.mode=summary"
+
+jobs:
+  release:
+    name: 📺 Build & Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: ☕ Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: 🐘 Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'master' }}
+
+      - name: 🤖 Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: 🔑 Get signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64}" ] || [ -z "${STORE_PASSWORD}" ] || [ -z "${KEY_PASSWORD}" ]; then
+            echo "::error title=Signing::Missing required signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)."
+            exit 1
+          fi
+
+          JKS="${RUNNER_TEMP}/release.jks"
+          echo "${KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${JKS}"
+          chmod 600 "${JKS}"
+          if [ ! -s "${JKS}" ]; then
+            echo "::error title=Signing::Decoded release.jks is empty."
+            exit 1
+          fi
+
+          EFFECTIVE_ALIAS="${KEY_ALIAS}"
+          if [ -z "${EFFECTIVE_ALIAS}" ] || ! keytool -list -keystore "${JKS}" -storepass "${STORE_PASSWORD}" -alias "${EFFECTIVE_ALIAS}" >/dev/null 2>&1; then
+            DETECTED_ALIAS=$(keytool -list -keystore "${JKS}" -storepass "${STORE_PASSWORD}" 2>/dev/null | grep -i "PrivateKeyEntry" | head -n1 | cut -d',' -f1 || true)
+            if [ -n "${DETECTED_ALIAS}" ]; then
+              echo "::add-mask::${DETECTED_ALIAS}"
+              EFFECTIVE_ALIAS="${DETECTED_ALIAS}"
+              echo "::notice title=Signing::Configured alias is not valid, using the alias detected in the keystore."
+            else
+              echo "::error title=Signing::No matching key alias found in release.jks."
+              exit 1
+            fi
+          fi
+
+          cat <<EOF > keystore.properties
+          storeFile=${JKS}
+          storePassword=${STORE_PASSWORD}
+          keyAlias=${EFFECTIVE_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+          echo "✅ Keystore ready"
+
+      - name: 🏷️ Resolve version and release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          BASE_VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\([^"]*\)"[^"]*$/\1/')
+          if [ -z "${BASE_VERSION}" ]; then
+            echo "::error title=Version::Unable to read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+
+          IS_PRERELEASE="false"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "${TAG}" == *-* ]]; then
+              IS_PRERELEASE="true"
+            fi
+          else
+            if [ "${GITHUB_REF_NAME:-}" != "main" ] && [ "${GITHUB_REF_NAME:-}" != "master" ]; then
+              IS_PRERELEASE="true"
+            fi
+            if [ -n "${INPUT_TAG}" ]; then
+              TAG="${INPUT_TAG}"
+              if [[ "${TAG}" == *-* ]]; then
+                IS_PRERELEASE="true"
+              fi
+            elif [ "${IS_PRERELEASE}" = "true" ]; then
+              TAG="v${BASE_VERSION}-testing.${GITHUB_RUN_NUMBER}"
+            else
+              TAG="v${BASE_VERSION}"
+            fi
+          fi
+
+          EFFECTIVE_VERSION="${TAG#v}"
+          BASE_SEMVER="${EFFECTIVE_VERSION%%-*}"
+          RELEASE_NAME="Android TV Launcher ${TAG}"
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            MAKE_LATEST="false"
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-develop-${GITHUB_RUN_NUMBER}.apk"
+          else
+            MAKE_LATEST="true"
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-release.apk"
+          fi
+
+          echo "version=${EFFECTIVE_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "make_latest=${MAKE_LATEST}" >> "${GITHUB_OUTPUT}"
+          echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "apk_filename=${APK_FILENAME}" >> "${GITHUB_OUTPUT}"
+
+          CHANNEL="🚀 Stable"
+          [ "${IS_PRERELEASE}" = "true" ] && CHANNEL="🧪 Pre-release"
+          echo "::notice title=Release::${CHANNEL} · ${TAG} · ${APK_FILENAME}"
+
+      - name: 🧪 JVM unit tests
+        id: tests
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: 🔍 Android Lint - Static Code Analysis
+        id: lint
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:lintRelease --no-daemon --console=plain
+
+      - name: 📊 Lint report summary
+        if: always()
+        shell: python3 {0}
+        run: |
+          import os, collections, xml.etree.ElementTree as ET
+
+          path = "app/build/reports/lint-results-release.xml"
+          out = open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8")
+          w = lambda s="": out.write(s + "\n")
+
+          w("## 🔍 Android Lint")
+          if not os.path.exists(path):
+              w("> ⚠️ No XML report was generated (lint did not run).")
+              raise SystemExit
+
+          issues = ET.parse(path).getroot().findall("issue")
+          icons = {"Fatal": "💀", "Error": "❌", "Warning": "⚠️", "Informational": "ℹ️"}
+          sev = collections.Counter(i.get("severity") for i in issues)
+
+          w("")
+          w("| Severity | Count |")
+          w("| :--- | ---: |")
+          for s in ("Fatal", "Error", "Warning", "Informational"):
+              w(f"| {icons[s]} {s} | **{sev.get(s, 0)}** |")
+          w("")
+
+          if not issues:
+              w("✅ **No issues found.**")
+              raise SystemExit
+
+          by_id = collections.Counter((i.get("id"), i.get("severity")) for i in issues)
+          w("<details><summary>📋 Top rules (15)</summary>")
+          w("")
+          w("| Rule | Severity | Count |")
+          w("| :--- | :--- | ---: |")
+          for (rid, s), n in by_id.most_common(15):
+              w(f"| `{rid}` | {icons.get(s, '')} {s} | {n} |")
+          w("")
+          w("</details>")
+          w("")
+
+          shown = 0
+          for i in issues:
+              if i.get("severity") in ("Fatal", "Error") and shown < 10:
+                  loc = i.find("location")
+                  f = os.path.relpath(loc.get("file")) if loc is not None and loc.get("file") else ""
+                  line = loc.get("line", "1") if loc is not None else "1"
+                  msg = (i.get("message") or "").replace("\n", " ")
+                  print(f"::error file={f},line={line},title=Lint {i.get('id')}::{msg}")
+                  shown += 1
+
+      - name: 📤 Upload Android Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-lint-reports
+          path: |
+            app/build/reports/lint-results-release.html
+            app/build/reports/lint-results-release.xml
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: 🔨 Build APK
+        id: build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain --stacktrace \
+            -PappVersionName="${VERSION}" \
+            -PrequireReleaseSigning=true
+
+      - name: 🔏 Verify APK signature & inspect
+        id: asset
+        env:
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+        run: |
+          set -euo pipefail
+          SRC_APK="app/build/outputs/apk/release/AndroidTvLauncher-release.apk"
+          if [ ! -f "${SRC_APK}" ]; then
+            echo "::error title=APK::Expected release APK not found at ${SRC_APK}"
+            exit 1
+          fi
+
+          mkdir -p dist
+          OUT_APK="dist/${APK_FILENAME}"
+          cp "${SRC_APK}" "${OUT_APK}"
+
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name "apksigner" | sort -V | tail -n 1 || true)
+          AAPT2=$(find "${ANDROID_HOME}/build-tools" -name "aapt2" | sort -V | tail -n 1 || true)
+          if [ -z "${APKSIGNER}" ]; then
+            echo "::error title=APK::apksigner not found under ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          echo "::group::🔏 apksigner verify"
+          CERTS=$("${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}")
+          echo "${CERTS}"
+          echo "::endgroup::"
+          CERT_SHA=$(echo "${CERTS}" | grep -m1 "certificate SHA-256 digest" | awk '{print $NF}' || true)
+
+          PKG="N/A"; VCODE="N/A"; MINSDK="N/A"; TARGETSDK="N/A"
+          if [ -n "${AAPT2}" ]; then
+            echo "::group::📦 aapt2 badging"
+            BADGING=$("${AAPT2}" dump badging "${OUT_APK}" || true)
+            echo "${BADGING}" | head -n 20
+            echo "::endgroup::"
+            PKG=$(echo "${BADGING}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n1)
+            VCODE=$(echo "${BADGING}" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" | head -n1)
+            MINSDK=$(echo "${BADGING}" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n1)
+            TARGETSDK=$(echo "${BADGING}" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -n1)
+          fi
+
+          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+          APK_NAME=$(basename "${OUT_APK}")
+          APK_SIZE=$(du -h "${OUT_APK}" | cut -f1)
+          APK_SHA256=$(cut -d' ' -f1 "${OUT_APK}.sha256")
+
+          {
+            echo "apk_file=${OUT_APK}"
+            echo "apk_name=${APK_NAME}"
+            echo "apk_size=${APK_SIZE}"
+            echo "apk_sha256=${APK_SHA256}"
+            echo "pkg=${PKG}"
+            echo "version_code=${VCODE:-N/A}"
+            echo "min_sdk=${MINSDK:-N/A}"
+            echo "target_sdk=${TARGETSDK:-N/A}"
+            echo "cert_sha=${CERT_SHA:-N/A}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: 📝 Generate release notes from commits
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force || true
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
+          else
+            PREV_TAG=$(git tag --sort=-creatordate | grep -v "-" | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
+          fi
+
+          NOTES_FILE="dist/RELEASE_NOTES.md"
+          {
+            echo "## What's Changed"
+            echo ""
+            if [ -n "${PREV_TAG}" ] && git rev-parse "${PREV_TAG}" >/dev/null 2>&1; then
+              COMMITS=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" || true)
+              if [ -n "${COMMITS}" ]; then
+                echo "${COMMITS}"
+              else
+                echo "- No direct commits since \`${PREV_TAG}\`."
+              fi
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
+            else
+              git log -n 20 --no-merges --pretty=format:"- %s (\`%h\`)"
+            fi
+          } > "${NOTES_FILE}"
+
+          echo "::group::📝 Release notes"
+          cat "${NOTES_FILE}"
+          echo ""
+          echo "::endgroup::"
+
+      - name: 🚀 Publish GitHub Release
+        id: gh_release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.release_name }}
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: false
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          files: |
+            dist/*.apk
+            dist/*.apk.sha256
+
+      - name: 📨 Send release APK to Telegram
+        id: telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APK_FILE: ${{ steps.asset.outputs.apk_file }}
+          APK_NAME: ${{ steps.asset.outputs.apk_name }}
+          APK_SIZE: ${{ steps.asset.outputs.apk_size }}
+          APK_SHA256: ${{ steps.asset.outputs.apk_sha256 }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          RUN_NUM: ${{ github.run_number }}
+        if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        run: |
+          set -euo pipefail
+          CAPTION_FILE="${RUNNER_TEMP}/tg_caption.html"
+          python3 - > "${CAPTION_FILE}" << 'EOF'
+          import html
+          import os
+
+          tag = html.escape(os.environ["RELEASE_TAG"])
+          version = html.escape(os.environ["VERSION"])
+          run_num = html.escape(os.environ["RUN_NUM"])
+          apk_name = html.escape(os.environ["APK_NAME"])
+          apk_size = html.escape(os.environ["APK_SIZE"])
+          sha_short = html.escape(os.environ["APK_SHA256"][:16])
+          commit_short = html.escape(os.environ["GITHUB_SHA"][:7])
+          release_url = html.escape(os.environ["RELEASE_URL"])
+          is_prerelease = os.environ.get("IS_PRERELEASE", "false").lower() == "true"
+
+          header = f"🧪 <b>[PRE-RELEASE] Android TV Launcher {tag}</b>" if is_prerelease else f"🚀 <b>[RELEASE] Android TV Launcher {tag}</b>"
+          caption = (
+              f"{header}\n"
+              f"🏷 <b>Version:</b> <code>v{version}</code> · <b>Build:</b> <code>#{run_num}</code>\n"
+              f"📦 <b>APK:</b> <code>{apk_name}</code> ({apk_size}) · <code>arm64-v8a, armeabi-v7a</code>\n"
+              f"🔒 <b>SHA-256:</b> <code>{sha_short}...</code>\n"
+              f"🧬 <b>Commit:</b> <code>{commit_short}</code>\n"
+              f"🔗 <a href=\"{release_url}\">View GitHub Release</a>"
+          )
+          print(caption.strip()[:1024])
+          EOF
+
+          RESP_FILE="${RUNNER_TEMP}/tg_resp.json"
+          HTTP_CODE=$(curl -sS --http1.1 --connect-timeout 15 --max-time 120 \
+            --retry 3 --retry-delay 5 --retry-all-errors \
+            -o "${RESP_FILE}" -w "%{http_code}" -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+            -F "chat_id=${TELEGRAM_CHAT_ID}" \
+            -F "document=@${APK_FILE}" \
+            -F "parse_mode=HTML" \
+            -F "caption=<${CAPTION_FILE}")
+          rm -f "${CAPTION_FILE}"
+          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+            echo "::warning title=Telegram::Upload failed with HTTP status ${HTTP_CODE}: $(cat "${RESP_FILE}" 2>/dev/null || true)"
+            rm -f "${RESP_FILE}"
+            exit 1
+          fi
+          rm -f "${RESP_FILE}"
+          echo "✅ APK sent to Telegram"
+
+      - name: 📋 Generate release summary
+        if: always()
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          APK_NAME: ${{ steps.asset.outputs.apk_name }}
+          APK_SIZE: ${{ steps.asset.outputs.apk_size }}
+          APK_SHA256: ${{ steps.asset.outputs.apk_sha256 }}
+          PKG: ${{ steps.asset.outputs.pkg }}
+          VERSION_CODE: ${{ steps.asset.outputs.version_code }}
+          MIN_SDK: ${{ steps.asset.outputs.min_sdk }}
+          TARGET_SDK: ${{ steps.asset.outputs.target_sdk }}
+          CERT_SHA: ${{ steps.asset.outputs.cert_sha }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          O_TESTS: ${{ steps.tests.outcome }}
+          O_LINT: ${{ steps.lint.outcome }}
+          O_BUILD: ${{ steps.build.outcome }}
+          O_VERIFY: ${{ steps.asset.outcome }}
+          O_RELEASE: ${{ steps.gh_release.outcome }}
+          O_TELEGRAM: ${{ steps.telegram.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          icon() {
+            case "$1" in
+              success)   echo "✅ Success" ;;
+              failure)   echo "❌ Failed" ;;
+              skipped)   echo "⏭️ Skipped" ;;
+              cancelled) echo "🚫 Cancelled" ;;
+              *)         echo "➖ N/A" ;;
+            esac
+          }
+
+          CHANNEL="🚀 Latest (Stable)"
+          if [ "${IS_PRERELEASE:-false}" = "true" ]; then
+            CHANNEL="🧪 Pre-release (Testing)"
+          fi
+
+          HEAD="✅"
+          [ "${JOB_STATUS}" != "success" ] && HEAD="❌"
+
+          {
+            echo "# ${HEAD} Android TV Launcher \`${RELEASE_TAG:-N/A}\`"
+            echo ""
+            echo "## 🧭 Pipeline"
+            echo "| Step | Status |"
+            echo "| :--- | :--- |"
+            echo "| 🧪 Unit tests | $(icon "${O_TESTS}") |"
+            echo "| 🔍 Android Lint | $(icon "${O_LINT}") |"
+            echo "| 🔨 Build APK | $(icon "${O_BUILD}") |"
+            echo "| 🔏 Signature verified | $(icon "${O_VERIFY}") |"
+            echo "| 🚀 GitHub Release | $(icon "${O_RELEASE}") |"
+            echo "| 📨 Telegram | $(icon "${O_TELEGRAM}") |"
+            echo ""
+            echo "## 📦 Artifact"
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| 📡 **Channel** | ${CHANNEL} |"
+            echo "| 🏷️ **Version** | \`v${VERSION:-N/A}\` (code \`${VERSION_CODE:-N/A}\`) |"
+            echo "| 🆔 **Package** | \`${PKG:-N/A}\` |"
+            echo "| 🧬 **ABI** | \`arm64-v8a, armeabi-v7a\` |"
+            echo "| 📺 **minSdk / targetSdk** | \`${MIN_SDK:-N/A}\` / \`${TARGET_SDK:-N/A}\` |"
+            echo "| 📄 **APK** | \`${APK_NAME:-N/A}\` |"
+            echo "| 📏 **Size** | \`${APK_SIZE:-N/A}\` |"
+            echo "| 🔒 **SHA-256** | \`${APK_SHA256:-N/A}\` |"
+            echo "| 🔏 **Certificate SHA-256** | \`${CERT_SHA:-N/A}\` |"
+            if [ -n "${RELEASE_URL:-}" ]; then
+              echo "| 🔗 **Release** | [View on GitHub](${RELEASE_URL}) |"
+            fi
+            echo ""
+            if [ -f dist/RELEASE_NOTES.md ]; then
+              echo "<details><summary>📝 Release notes</summary>"
+              echo ""
+              cat dist/RELEASE_NOTES.md
+              echo ""
+              echo "</details>"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: 🧹 Clean up sensitive keystore & workspace artifacts
+        if: always()
+        run: rm -rf dist keystore.properties "${RUNNER_TEMP}"/*.jks

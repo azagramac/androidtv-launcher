@@ -1,0 +1,65 @@
+package dev.azagra.tvlauncher.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.tvStore: DataStore<Preferences> by preferencesDataStore("tv_launcher_settings")
+
+private object Keys {
+    val style = stringPreferencesKey("icon_style")
+    val preview = booleanPreferencesKey("show_preview")
+    val nonTv = booleanPreferencesKey("show_non_tv")
+    val pinned = stringPreferencesKey("pinned")
+}
+
+private const val SEP = "\n"
+
+class TvSettingsStore(context: Context) {
+    private val store = context.applicationContext.tvStore
+
+    val settings: Flow<TvLauncherSettings> = store.data.map { p ->
+        TvLauncherSettings(
+            iconStyle = p[Keys.style]
+                ?.let { runCatching { IconContainerStyle.valueOf(it) }.getOrNull() }
+                ?: IconContainerStyle.ROUNDED_22,
+            showContentPreview = p[Keys.preview] ?: true,
+            showNonTvApps = p[Keys.nonTv] ?: false,
+            pinnedPackages = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList(),
+        )
+    }
+
+    suspend fun setIconStyle(style: IconContainerStyle) = store.edit { it[Keys.style] = style.name }
+    suspend fun setShowContentPreview(v: Boolean) = store.edit { it[Keys.preview] = v }
+    suspend fun setShowNonTvApps(v: Boolean) = store.edit { it[Keys.nonTv] = v }
+
+    suspend fun togglePin(pkg: String) = store.edit { p ->
+        val cur = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()
+        val next = if (pkg in cur) cur - pkg else cur + pkg
+        p[Keys.pinned] = next.joinToString(SEP)
+    }
+
+    /** delta = -1 mueve a la izquierda, +1 a la derecha. */
+    suspend fun movePinned(pkg: String, delta: Int) = store.edit { p ->
+        val cur = (p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()).toMutableList()
+        val i = cur.indexOf(pkg)
+        val j = i + delta
+        if (i >= 0 && j in cur.indices) {
+            cur[i] = cur[j].also { cur[j] = cur[i] }
+            p[Keys.pinned] = cur.joinToString(SEP)
+        }
+    }
+
+    suspend fun restore(s: TvLauncherSettings) = store.edit {
+        it[Keys.style] = s.iconStyle.name
+        it[Keys.preview] = s.showContentPreview
+        it[Keys.nonTv] = s.showNonTvApps
+        it[Keys.pinned] = s.pinnedPackages.joinToString(SEP)
+    }
+}

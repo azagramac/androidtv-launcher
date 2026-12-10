@@ -1,0 +1,216 @@
+package dev.azagra.tvlauncher.data
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
+import androidx.palette.graphics.Palette
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.BufferOverflow
+import java.io.File
+import java.text.Collator
+
+/**
+ * Repositorio de aplicaciones 100 % por eventos:
+ *  - Lista cargada en Dispatchers.IO (PackageManager nunca toca el hilo principal).
+ *  - BroadcastReceiver ACTION_PACKAGE_* registrado solo mientras la UI es visible.
+ *  - LruCache acotadas para iconos, banners y color dominante.
+ * Usa siempre ApplicationContext.
+ */
+@OptIn(FlowPreview::class)
+class TvAppRepository(context: Context, private val scope: CoroutineScope) {
+
+    private val appContext = context.applicationContext
+    private val pm: PackageManager = appContext.packageManager
+
+    private val _apps = MutableStateFlow<List<TvAppInfo>>(emptyList())
+    val apps: StateFlow<List<TvAppInfo>> = _apps
+
+    private val iconCache = LruCache<String, ImageBitmap>(160)
+    private val bannerCache = LruCache<String, ImageBitmap>(24)
+    private val accentCache = LruCache<String, Int>(160)
+    private val noBanner = HashSet<String>()
+
+    @Volatile private var showNonTv = false
+    @Volatile private var receiver: BroadcastReceiver? = null
+    private val refreshRequests = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    init {
+        // Ráfagas de eventos de paquetes (instalaciones masivas) se agrupan en una sola recarga.
+        scope.launch(Dispatchers.IO) {
+            refreshRequests.debounce(250).collect { _apps.value = load() }
+        }
+    }
+
+    fun setShowNonTvApps(value: Boolean) {
+        if (showNonTv != value) {
+            showNonTv = value
+            refreshRequests.tryEmit(Unit)
+        }
+    }
+
+    /** Registra/desregistra el receiver con la visibilidad de la UI. */
+    fun setUiVisible(visible: Boolean) {
+        if (visible) {
+            if (receiver == null) register()
+            refreshRequests.tryEmit(Unit)
+        } else {
+            receiver?.let { runCatching { appContext.unregisterReceiver(it) } }
+            receiver = null
+        }
+    }
+
+    private fun register() {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val pkg = intent?.data?.schemeSpecificPart
+                if (pkg != null) invalidate(pkg)
+                refreshRequests.tryEmit(Unit)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(appContext, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        receiver = r
+    }
+
+    private fun invalidate(pkg: String) {
+        synchronized(noBanner) { noBanner.remove(pkg) }
+        bannerCache.remove(pkg)
+        accentCache.remove(pkg)
+    }
+
+    private fun queryActivities(category: String): List<ResolveInfo> =
+        pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(category),
+            PackageManager.ResolveInfoFlags.of(0),
+        )
+
+    private fun load(): List<TvAppInfo> {
+        val own = appContext.packageName
+        val tv = queryActivities(Intent.CATEGORY_LEANBACK_LAUNCHER)
+        val tvKeys = tv.mapTo(HashSet()) { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
+        val all = if (showNonTv) tv + queryActivities(Intent.CATEGORY_LAUNCHER) else tv
+        val collator = Collator.getInstance()
+        return all.asSequence()
+            .filter { it.activityInfo.packageName != own }
+            .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
+            .map { ri ->
+                val ai = ri.activityInfo
+                val key = "${ai.packageName}/${ai.name}"
+                TvAppInfo(
+                    packageName = ai.packageName,
+                    activityName = ai.name,
+                    label = ri.loadLabel(pm).toString(),
+                    isTvApp = key in tvKeys,
+                    icon = loadIcon(ri, key),
+                )
+            }
+            .sortedWith { a, b -> collator.compare(a.label, b.label) }
+            .toList()
+    }
+
+    private fun loadIcon(ri: ResolveInfo, key: String): ImageBitmap? {
+        // La clave incluye la fecha del APK para invalidar tras actualizaciones aunque no hayamos visto el evento.
+        val mtime = runCatching { File(ri.activityInfo.applicationInfo.sourceDir).lastModified() }.getOrDefault(0L)
+        val cacheKey = "$key@$mtime"
+        iconCache.get(cacheKey)?.let { return it }
+        val bmp = runCatching { ri.loadIcon(pm).toBitmap(ICON_PX, ICON_PX) }.getOrNull() ?: return null
+        // Copia HARDWARE: textura en GPU, fuera del heap Java.
+        val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+        val out = (hw ?: bmp).asImageBitmap()
+        if (hw != null) bmp.recycle()
+        iconCache.put(cacheKey, out)
+        return out
+    }
+
+    /** Color dominante ligero (bitmap 48x48 + Palette), cacheado. Siempre fuera del hilo principal. */
+    suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
+        accentCache.get(packageName)?.let { return@withContext it }
+        val color = runCatching {
+            val small = pm.getApplicationIcon(packageName).toBitmap(48, 48)
+            val p = Palette.from(small).maximumColorCount(8).generate()
+            small.recycle()
+            (p.vibrantSwatch ?: p.dominantSwatch)?.rgb
+        }.getOrNull() ?: DEFAULT_ACCENT
+        accentCache.put(packageName, color)
+        color
+    }
+
+    /** Banner Leanback oficial de la app, o null si no declara ninguno. */
+    suspend fun banner(packageName: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        bannerCache.get(packageName)?.let { return@withContext it }
+        if (synchronized(noBanner) { packageName in noBanner }) return@withContext null
+        val drawable = runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+        val bmp = drawable?.let { d ->
+            runCatching { d.toBitmap(BANNER_W, BANNER_H) }.getOrNull()
+        }
+        if (bmp == null) {
+            synchronized(noBanner) { noBanner.add(packageName) }
+            null
+        } else {
+            val out = (runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bmp).asImageBitmap()
+            bannerCache.put(packageName, out)
+            out
+        }
+    }
+
+    fun launchApp(app: TvAppInfo) {
+        val i = Intent(Intent.ACTION_MAIN)
+            .addCategory(if (app.isTvApp) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
+            .setComponent(ComponentName(app.packageName, app.activityName))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        runCatching { appContext.startActivity(i) }
+    }
+
+    fun openAppInfo(packageName: String) {
+        val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(i) }
+    }
+
+    fun uninstall(packageName: String) {
+        val i = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(i) }
+    }
+
+    fun openSystemSettings(action: String) {
+        val i = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(i) }
+    }
+
+    private companion object {
+        const val ICON_PX = 160
+        const val BANNER_W = 320
+        const val BANNER_H = 180
+        const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
+    }
+}

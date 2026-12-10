@@ -1,0 +1,23 @@
+# Baseline Profile - Android TV Launcher (rutas críticas de arranque y navegación D-Pad)
+HSPLdev/azagra/tvlauncher/TvLauncherApp;-><init>()V
+HSPLdev/azagra/tvlauncher/TvLauncherApp;->onCreate()V
+HSPLdev/azagra/tvlauncher/MainActivity;->**(**)**
+HSPLdev/azagra/tvlauncher/TvLauncherContainer;->**(**)**
+HSPLdev/azagra/tvlauncher/TvLauncherViewModel;->**(**)**
+HSPLdev/azagra/tvlauncher/data/TvAppRepository;->**(**)**
+HSPLdev/azagra/tvlauncher/data/TvPreviewRepository;->**(**)**
+HSPLdev/azagra/tvlauncher/data/NetworkStatusRepository;->**(**)**
+HSPLdev/azagra/tvlauncher/data/SystemClockRepository;->**(**)**
+HSPLdev/azagra/tvlauncher/data/TvSettingsStore;->**(**)**
+HSPLdev/azagra/tvlauncher/data/ModelsKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/TvLauncherRootKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/TopBarKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/AppRowKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/PreviewHeroKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/SettingsDrawerKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/theme/TvThemeKt;->**(**)**
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/foundation/lazy/grid/**;->**(**)**
+HSPLandroidx/compose/ui/focus/**;->**(**)**
+HSPLandroidx/compose/ui/graphics/**;->**(**)**
+HSPLandroidx/tv/material3/**;->**(**)**
