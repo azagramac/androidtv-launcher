@@ -67,18 +67,29 @@ fun AmbientWallpaperLayer(
         label = "wallpaperAmbientAccent",
     )
 
-    val target: WallpaperTarget = remember(preview, focusedBackdropUrl) {
+    // Caché por sesión del orden aleatorio del collage (evita re-mezclar o parpadear al mover el foco).
+    val collageSessionCache = remember { HashMap<String, List<String>>() }
+
+    val effectiveBackdrop = if (preview is AppHomePreviewState.RichContent && !preview.usePosterCollageWallpaper) {
+        focusedBackdropUrl
+    } else {
+        null
+    }
+
+    val target: WallpaperTarget = remember(preview, effectiveBackdrop) {
         when (preview) {
             is AppHomePreviewState.RichContent -> {
                 if (preview.usePosterCollageWallpaper) {
                     val urls = preview.items.mapNotNull { it.posterUrl ?: it.backdropUrl.ifBlank { null } }
                     if (urls.isNotEmpty()) {
-                        WallpaperTarget.PosterCollage(preview.packageName, urls.shuffled())
+                        val cacheKey = "${preview.packageName}:${urls.size}"
+                        val shuffled = collageSessionCache.getOrPut(cacheKey) { urls.shuffled() }
+                        WallpaperTarget.PosterCollage(preview.packageName, shuffled)
                     } else {
                         WallpaperTarget.BrandFallback(preview.packageName, null)
                     }
                 } else {
-                    val url = focusedBackdropUrl?.takeIf { it.isNotBlank() }
+                    val url = effectiveBackdrop?.takeIf { it.isNotBlank() }
                         ?: preview.items.firstOrNull()?.backdropUrl.orEmpty()
                     if (url.isNotBlank()) {
                         WallpaperTarget.Backdrop(url)
@@ -130,7 +141,7 @@ private fun FullScreenBackdrop(url: String) {
             .data(url)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(false)
-            .size(1280, 720)
+            .size(960, 540)
             .build()
     }
     Box(Modifier.fillMaxSize()) {
@@ -204,7 +215,7 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
                                 .data(url)
                                 .bitmapConfig(Bitmap.Config.RGB_565)
                                 .allowHardware(false)
-                                .size(240, 360)
+                                .size(180, 270)
                                 .build()
                         }
                         AsyncImage(

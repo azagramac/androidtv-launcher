@@ -37,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,19 +63,45 @@ fun TopBar(
     network: NetworkState,
     clock: ClockState,
     accent: DynamicAccentTokens,
+    activeTabFocus: FocusRequester,
+    downFocus: FocusRequester,
     onTab: (NavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 44.dp, vertical = 14.dp),
+            .padding(horizontal = 48.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NavPill(Icons.Rounded.Home, stringResource(R.string.nav_home), tab == NavTab.HOME, accent) { onTab(NavTab.HOME) }
-            NavPill(Icons.Rounded.Apps, stringResource(R.string.nav_apps), tab == NavTab.APPS, accent) { onTab(NavTab.APPS) }
-            NavPill(Icons.Rounded.Settings, stringResource(R.string.nav_settings), tab == NavTab.SETTINGS, accent) { onTab(NavTab.SETTINGS) }
+            NavPill(
+                icon = Icons.Rounded.Home,
+                label = stringResource(R.string.nav_home),
+                selected = tab == NavTab.HOME,
+                accent = accent,
+                modifier = Modifier
+                    .then(if (tab == NavTab.HOME) Modifier.focusRequester(activeTabFocus) else Modifier)
+                    .focusProperties { down = downFocus },
+            ) { onTab(NavTab.HOME) }
+            NavPill(
+                icon = Icons.Rounded.Apps,
+                label = stringResource(R.string.nav_apps),
+                selected = tab == NavTab.APPS,
+                accent = accent,
+                modifier = Modifier
+                    .then(if (tab == NavTab.APPS) Modifier.focusRequester(activeTabFocus) else Modifier)
+                    .focusProperties { down = downFocus },
+            ) { onTab(NavTab.APPS) }
+            NavPill(
+                icon = Icons.Rounded.Settings,
+                label = stringResource(R.string.nav_settings),
+                selected = tab == NavTab.SETTINGS,
+                accent = accent,
+                modifier = Modifier
+                    .then(if (tab == NavTab.SETTINGS) Modifier.focusRequester(activeTabFocus) else Modifier)
+                    .focusProperties { down = downFocus },
+            ) { onTab(NavTab.SETTINGS) }
         }
         Spacer(Modifier.weight(1f))
         Row(
@@ -100,6 +129,7 @@ private fun NavPill(
     label: String,
     selected: Boolean,
     accent: DynamicAccentTokens,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -121,7 +151,7 @@ private fun NavPill(
         else -> TvColors.OnSurfaceVariant
     }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value

@@ -196,11 +196,16 @@ class TvPreviewRepository(context: Context) {
                             subtitle = subtitle,
                             backdropUrl = img,
                             posterUrl = img.ifBlank { null },
-                            deepLinkUri = Uri.parse("$JELLYFIN_ITEM_SCHEME://$itemId"),
+                            deepLinkUri = Uri.Builder()
+                                .scheme(JELLYFIN_ITEM_SCHEME)
+                                .appendPath(itemId)
+                                .build(),
                             playbackProgress = null,
                         )
                     }
                 }
+            }.onFailure { err ->
+                TvDiagLog.action("jellyfinProviderError", "pkg=$pkg term='$term' err=${err.javaClass.simpleName}:${err.message}")
             }
             if (out.isNotEmpty()) return out
         }
@@ -211,7 +216,8 @@ class TvPreviewRepository(context: Context) {
         val id = longOrDefault(BaseColumns._ID, 0L)
         val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
         val subtitle = stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
-        val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI).orEmpty()
+        val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI)?.takeIf { it.isNotBlank() }
+        val thumbnail = stringOrNull(TvContract.Programs.COLUMN_THUMBNAIL_URI)?.takeIf { it.isNotBlank() }
         val intentUri = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI)
         val pos = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, 0)
         val dur = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS, 0)
@@ -220,8 +226,8 @@ class TvPreviewRepository(context: Context) {
             packageName = pkg,
             title = title,
             subtitle = subtitle,
-            backdropUrl = poster,
-            posterUrl = poster.ifBlank { null },
+            backdropUrl = thumbnail ?: poster.orEmpty(),
+            posterUrl = poster ?: thumbnail,
             deepLinkUri = intentUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
             playbackProgress = progress(pos, dur),
         )
@@ -249,13 +255,22 @@ class TvPreviewRepository(context: Context) {
         val uri = item.deepLinkUri ?: return
         runCatching {
             if (uri.scheme == JELLYFIN_ITEM_SCHEME) {
-                val itemId = uri.host ?: return
-                val i = Intent(Intent.ACTION_VIEW)
+                val itemId = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: return
+                val i = Intent(Intent.ACTION_MAIN)
                     .setComponent(ComponentName(item.packageName, "org.jellyfin.androidtv.ui.startup.StartupActivity"))
                     .putExtra("ItemId", itemId)
                     .putExtra("ItemIsUserView", false)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                appContext.startActivity(i)
+                val resolved = i.resolveActivity(appContext.packageManager)
+                val target = if (resolved != null) {
+                    i
+                } else {
+                    appContext.packageManager.getLeanbackLaunchIntentForPackage(item.packageName)
+                        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ?: return
+                }
+                TvDiagLog.action("launchJellyfinItem", "pkg=${item.packageName} itemId=$itemId direct=${resolved != null}")
+                appContext.startActivity(target)
                 return
             }
             val i = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
@@ -263,6 +278,8 @@ class TvPreviewRepository(context: Context) {
             i.selector = null
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             appContext.startActivity(i)
+        }.onFailure { err ->
+            TvDiagLog.action("launchPreviewError", "pkg=${item.packageName} err=${err.javaClass.simpleName}:${err.message}")
         }
     }
 
@@ -283,6 +300,7 @@ class TvPreviewRepository(context: Context) {
             TvContract.Programs.COLUMN_TITLE,
             TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
             TvContract.Programs.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_THUMBNAIL_URI,
             TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI,
             TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
             TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS,
@@ -293,6 +311,7 @@ class TvPreviewRepository(context: Context) {
             TvContract.Programs.COLUMN_TITLE,
             TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
             TvContract.Programs.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_THUMBNAIL_URI,
             TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI,
             TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
             TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS,

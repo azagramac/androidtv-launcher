@@ -72,6 +72,7 @@ fun ContextualContentRow(
     state: AppHomePreviewState?,
     accentColor: Color,
     carouselFocus: FocusRequester,
+    upFocus: FocusRequester,
     downFocus: FocusRequester,
     onItemFocused: (PreviewMediaItem) -> Unit,
     onItemClick: (PreviewMediaItem) -> Unit,
@@ -130,6 +131,7 @@ fun ContextualContentRow(
                 MediaPreviewCard(
                     item = item,
                     accentColor = accentColor,
+                    upFocus = upFocus,
                     downFocus = downFocus,
                     onFocused = { onItemFocused(item) },
                     onClick = { onItemClick(item) },
@@ -145,6 +147,7 @@ fun ContextualContentRow(
 private fun MediaPreviewCard(
     item: PreviewMediaItem,
     accentColor: Color,
+    upFocus: FocusRequester,
     downFocus: FocusRequester,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -186,7 +189,10 @@ private fun MediaPreviewCard(
                     isFocused = it.isFocused
                     if (it.isFocused) onFocused()
                 }
-                .focusProperties { down = downFocus },
+                .focusProperties {
+                    up = upFocus
+                    down = downFocus
+                },
             shape = ClickableSurfaceDefaults.shape(shape),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = TvColors.Surface2,

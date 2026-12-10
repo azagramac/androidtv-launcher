@@ -57,6 +57,7 @@ import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
 fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val topBarFocus = remember { FocusRequester() }
     val dockFocus = remember { FocusRequester() }
     val carouselFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
@@ -135,6 +136,12 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                 network = state.network,
                 clock = state.clock,
                 accent = accentTokens,
+                activeTabFocus = topBarFocus,
+                downFocus = when {
+                    state.tab == NavTab.APPS -> gridFocus
+                    state.settings.showContentPreview && hasRichCarousel -> carouselFocus
+                    else -> dockFocus
+                },
                 onTab = { target ->
                     if (target == NavTab.HOME && state.tab == NavTab.HOME) {
                         viewModel.goHome()
@@ -172,6 +179,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     state = state.preview,
                                     accentColor = accentTokens.buttonContainer,
                                     carouselFocus = carouselFocus,
+                                    upFocus = topBarFocus,
                                     downFocus = dockFocus,
                                     onItemFocused = viewModel::onPreviewItemFocused,
                                     onItemClick = viewModel::launchPreview,
@@ -184,7 +192,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     style = state.settings.iconStyle,
                                     colorCache = appColorCache,
                                     firstItemFocus = dockFocus,
-                                    upFocus = if (state.settings.showContentPreview && hasRichCarousel) carouselFocus else null,
+                                    upFocus = if (state.settings.showContentPreview && hasRichCarousel) carouselFocus else topBarFocus,
                                     homeTick = state.homeTick,
                                     movingPackage = state.movingPackage,
                                     onAccentColor = accentTokens.onButtonContainer,
