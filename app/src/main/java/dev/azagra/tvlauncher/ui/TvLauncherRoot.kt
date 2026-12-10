@@ -1,0 +1,215 @@
+package dev.azagra.tvlauncher.ui
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.azagra.tvlauncher.TvLauncherUiState
+import dev.azagra.tvlauncher.TvLauncherViewModel
+import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.data.NavTab
+import dev.azagra.tvlauncher.data.TvAppInfo
+import dev.azagra.tvlauncher.ui.components.AppActionDialog
+import dev.azagra.tvlauncher.ui.components.AppDock
+import dev.azagra.tvlauncher.ui.components.AppGrid
+import dev.azagra.tvlauncher.ui.components.PreviewHero
+import dev.azagra.tvlauncher.ui.components.SettingsDrawer
+import dev.azagra.tvlauncher.ui.components.TopBar
+import dev.azagra.tvlauncher.ui.theme.TvColors
+
+@Composable
+fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
+    val context = LocalContext.current
+    val dockFocus = remember { FocusRequester() }
+    val gridFocus = remember { FocusRequester() }
+    val drawerFocus = remember { FocusRequester() }
+    var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
+
+    // Color ambiental: el State se lee solo en drawBehind (invalidación de dibujo, cero recomposición por frame).
+    val accent = animateColorAsState(
+        targetValue = Color(state.accentColor),
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "ambientAccent",
+    )
+
+    val homeApps = remember(state.pinned, state.apps) {
+        val pinnedPkgs = state.pinned.mapTo(HashSet()) { it.packageName }
+        state.pinned + state.apps.filter { it.packageName !in pinnedPkgs }
+    }
+    val hasApps = homeApps.isNotEmpty()
+
+    // Foco inicial / al cambiar de pestaña o pulsar HOME.
+    LaunchedEffect(state.tab, state.homeTick, hasApps) {
+        withFrameNanos { }
+        val target = when (state.tab) {
+            NavTab.HOME -> dockFocus
+            NavTab.APPS -> gridFocus
+            NavTab.SETTINGS -> drawerFocus
+        }
+        runCatching { target.requestFocus() }
+    }
+
+    // Mensajes puntuales (exportar/importar) como Toast del sistema.
+    LaunchedEffect(state.message) {
+        state.message?.let { m ->
+            val text = if (m.arg != null) context.getString(m.resId, m.arg) else context.getString(m.resId)
+            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+            viewModel.clearMessage()
+        }
+    }
+
+    // Como launcher, "Atrás" nunca cierra la actividad: vuelve a Inicio.
+    BackHandler { if (state.tab != NavTab.HOME) viewModel.selectTab(NavTab.HOME) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.Background)
+            .drawBehind {
+                drawRect(
+                    Brush.radialGradient(
+                        colors = listOf(accent.value.copy(alpha = 0.30f), Color.Transparent),
+                        center = Offset(size.width * 0.78f, 0f),
+                        radius = size.width * 0.75f,
+                    ),
+                )
+            },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar(
+                tab = state.tab,
+                network = state.network,
+                clock = state.clock,
+                onTab = viewModel::selectTab,
+            )
+            Box(Modifier.weight(1f).fillMaxSize()) {
+                when (state.tab) {
+                    NavTab.APPS -> {
+                        if (state.apps.isEmpty()) {
+                            EmptyHint(stringResource(R.string.apps_empty))
+                        } else {
+                            AppGrid(
+                                apps = state.apps,
+                                style = state.settings.iconStyle,
+                                firstItemFocus = gridFocus,
+                                onFocused = viewModel::onAppFocused,
+                                onClick = viewModel::launchApp,
+                                onMenu = { menuApp = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    NavTab.HOME, NavTab.SETTINGS -> {
+                        // Con el panel abierto el fondo no debe capturar foco D-Pad.
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .focusProperties { canFocus = state.tab == NavTab.HOME },
+                        ) {
+                            if (state.settings.showContentPreview) {
+                                PreviewHero(
+                                    state = state.preview,
+                                    onItemClick = viewModel::launchPreview,
+                                    onOpenApp = { pkg -> state.apps.firstOrNull { it.packageName == pkg }?.let(viewModel::launchApp) },
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (hasApps) {
+                                AppDock(
+                                    apps = homeApps,
+                                    style = state.settings.iconStyle,
+                                    firstItemFocus = dockFocus,
+                                    onFocused = viewModel::onAppFocused,
+                                    onClick = viewModel::launchApp,
+                                    onMenu = { menuApp = it },
+                                )
+                            } else {
+                                EmptyHint(stringResource(R.string.apps_empty))
+                            }
+                            if (state.pinned.isEmpty() && hasApps) {
+                                Text(
+                                    text = stringResource(R.string.favorites_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TvColors.OnSurfaceVariant,
+                                    modifier = Modifier.padding(start = 48.dp, bottom = 24.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = state.tab == NavTab.SETTINGS,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it },
+                    exit = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it },
+                ) {
+                    SettingsDrawer(
+                        settings = state.settings,
+                        firstItemFocus = drawerFocus,
+                        onSystem = viewModel::openSystemSettings,
+                        onDisplay = viewModel::openDisplaySettings,
+                        onWifi = viewModel::openWifiSettings,
+                        onAllApps = viewModel::openAllAppsSettings,
+                        onIconStyle = viewModel::setIconStyle,
+                        onShowPreview = viewModel::setShowContentPreview,
+                        onShowNonTv = viewModel::setShowNonTvApps,
+                        onExport = viewModel::exportBackup,
+                        onImport = viewModel::importBackup,
+                    )
+                }
+            }
+        }
+    }
+
+    menuApp?.let { app ->
+        val pinned = app.packageName in state.settings.pinnedPackages
+        AppActionDialog(
+            app = app,
+            pinned = pinned,
+            onDismiss = { menuApp = null },
+            onOpen = { viewModel.launchApp(app) },
+            onTogglePin = { viewModel.togglePin(app) },
+            onMove = { delta -> viewModel.movePinned(app, delta) },
+            onInfo = { viewModel.openAppInfo(app) },
+            onUninstall = { viewModel.uninstallApp(app) },
+        )
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = TvColors.OnSurfaceVariant)
+    }
+}

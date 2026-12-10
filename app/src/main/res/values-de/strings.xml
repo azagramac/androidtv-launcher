@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV-Launcher</string>
+    <string name="nav_home">Start</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_settings">Einstellungen</string>
+    <string name="action_open">Öffnen</string>
+    <string name="action_pin">An Startseite anheften</string>
+    <string name="action_unpin">Lösen</string>
+    <string name="action_move_left">Nach links verschieben</string>
+    <string name="action_move_right">Nach rechts verschieben</string>
+    <string name="action_app_info">App-Info</string>
+    <string name="action_uninstall">Deinstallieren</string>
+    <string name="preview_continue_watching">Weiterschauen</string>
+    <string name="preview_latest">Neueste Inhalte</string>
+    <string name="preview_open_app">App öffnen</string>
+    <string name="apps_empty">Keine Apps gefunden</string>
+    <string name="favorites_empty">Hefte deine Lieblings-Apps über den Tab „Apps“ an</string>
+    <string name="settings_title">Schnelleinstellungen</string>
+    <string name="settings_system">Systemeinstellungen</string>
+    <string name="settings_display">Anzeige</string>
+    <string name="settings_wifi">WLAN</string>
+    <string name="settings_all_apps">Alle Apps verwalten</string>
+    <string name="settings_icon_style">Stil der Symbolcontainer</string>
+    <string name="style_rounded">Abgerundet</string>
+    <string name="style_squircle">Superellipse</string>
+    <string name="style_classic">Klassisch</string>
+    <string name="settings_show_preview">Inhaltsvorschau</string>
+    <string name="settings_show_non_tv">Nicht-TV-Apps anzeigen</string>
+    <string name="settings_export">Einstellungen exportieren</string>
+    <string name="settings_import">Einstellungen importieren</string>
+    <string name="settings_export_ok">Einstellungen exportiert nach %1$s</string>
+    <string name="settings_export_error">Export der Einstellungen fehlgeschlagen</string>
+    <string name="settings_import_ok">Einstellungen importiert</string>
+    <string name="settings_import_error">Import der Einstellungen fehlgeschlagen</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_wifi">WLAN</string>
+    <string name="network_disconnected">Keine Verbindung</string>
+    <string name="settings_on">Ein</string>
+    <string name="settings_off">Aus</string>
+</resources>
