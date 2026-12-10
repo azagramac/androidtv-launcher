@@ -22,6 +22,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Proveedor modular de contenido para la pantalla Inicio:
@@ -69,9 +72,19 @@ class TvPreviewRepository(context: Context) {
     fun isJellyfinPackage(packageName: String): Boolean =
         packageName == JELLYFIN_PKG || packageName == JELLYFIN_DEBUG_PKG
 
-    suspend fun load(packageName: String): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
-        cache.get(packageName)?.let { return@withContext it }
+    suspend fun load(
+        packageName: String,
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
+        jellyfinUserId: String = "",
+    ): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
+        val cacheKey = if (isJellyfinPackage(packageName)) "$packageName|$jellyfinUrl|$jellyfinUserId" else packageName
+        cache.get(cacheKey)?.let { return@withContext it }
         val items = runCatching {
+            if (isJellyfinPackage(packageName) && jellyfinUrl.isNotBlank() && jellyfinApiKey.isNotBlank()) {
+                val apiItems = queryJellyfinApi(packageName, jellyfinUrl, jellyfinApiKey, jellyfinUserId)
+                if (apiItems.isNotEmpty()) return@runCatching apiItems
+            }
             val watchNext = queryWatchNext(packageName)
             val remaining = MAX_ITEMS - watchNext.size
             val fromTvProvider = watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
@@ -84,7 +97,7 @@ class TvPreviewRepository(context: Context) {
             }
         }.getOrDefault(emptyList())
         TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
-        cache.put(packageName, items)
+        if (items.isNotEmpty()) cache.put(cacheKey, items)
         items
     }
 
@@ -162,6 +175,105 @@ class TvPreviewRepository(context: Context) {
         }
         return out
     }
+
+    /**
+     * Consulta directa al servidor local Jellyfin (/Users/{userId}/Items/Latest?Limit=12&Fields=PrimaryImageAspectRatio,Overview,ProductionYear,Genres).
+     * Si no se indica userId, autodetecta el primer usuario desde /Users.
+     */
+    private fun queryJellyfinApi(
+        pkg: String,
+        rawUrl: String,
+        apiKey: String,
+        configuredUserId: String,
+    ): List<PreviewMediaItem> {
+        val base = rawUrl.trim().trimEnd('/')
+        val userId = configuredUserId.trim().ifBlank { resolveFirstJellyfinUser(base, apiKey) } ?: return emptyList()
+        val endpoint = "$base/Users/$userId/Items/Latest?Limit=$MAX_ITEMS&Fields=PrimaryImageAspectRatio,Overview,ProductionYear,Genres"
+        val body = httpGetJson(endpoint, apiKey) ?: return emptyList()
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<PreviewMediaItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("Id").takeIf { it.isNotBlank() } ?: continue
+            val title = o.optString("Name").takeIf { it.isNotBlank() } ?: continue
+            val type = when (o.optString("Type")) {
+                "Movie" -> "Película"
+                "Series" -> "Serie"
+                "Episode" -> "Episodio"
+                else -> ""
+            }
+            val genres = o.optJSONArray("Genres")?.let { g ->
+                (0 until minOf(g.length(), 2)).mapNotNull { idx -> g.optString(idx).takeIf { it.isNotBlank() } }
+            }.orEmpty()
+            val year = o.optInt("ProductionYear", 0).takeIf { it > 0 }?.toString()
+            val subtitle = listOfNotNull(
+                type.takeIf { it.isNotBlank() },
+                genres.firstOrNull(),
+                year,
+            ).joinToString(" • ")
+
+            val hasBackdrop = (o.optJSONArray("BackdropImageTags")?.length() ?: 0) > 0
+            val backdrop = if (hasBackdrop) {
+                "$base/Items/$id/Images/Backdrop?maxWidth=960&quality=85&api_key=$apiKey"
+            } else {
+                "$base/Items/$id/Images/Primary?maxWidth=640&quality=85&api_key=$apiKey"
+            }
+            val poster = "$base/Items/$id/Images/Primary?maxWidth=260&quality=80&api_key=$apiKey"
+
+            val userData = o.optJSONObject("UserData")
+            val playedPct = userData?.optDouble("PlayedPercentage", Double.NaN)
+            val progress = if (playedPct != null && !playedPct.isNaN() && playedPct > 0.0) {
+                (playedPct / 100.0).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+
+            out += PreviewMediaItem(
+                id = "jfapi-$id",
+                packageName = pkg,
+                title = title,
+                subtitle = subtitle,
+                backdropUrl = backdrop,
+                posterUrl = poster,
+                deepLinkUri = Uri.Builder()
+                    .scheme(JELLYFIN_ITEM_SCHEME)
+                    .appendPath(id)
+                    .build(),
+                playbackProgress = progress,
+            )
+        }
+        return out
+    }
+
+    private fun resolveFirstJellyfinUser(base: String, apiKey: String): String? {
+        val body = httpGetJson("$base/Users", apiKey) ?: return null
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
+        return (0 until arr.length()).firstNotNullOfOrNull { idx ->
+            arr.optJSONObject(idx)?.optString("Id")?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun httpGetJson(urlStr: String, apiKey: String): String? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3_000
+            readTimeout = 4_000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-Emby-Token", apiKey)
+        }
+        try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                TvDiagLog.action("jellyfinApiHttp", "code=${conn.responseCode} url=$urlStr")
+                null
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }.onFailure { err ->
+        TvDiagLog.action("jellyfinApiError", "err=${err.javaClass.simpleName}:${err.message}")
+    }.getOrNull()
 
     /**
      * Integración directa con el MediaContentProvider exportado de jellyfin-androidtv

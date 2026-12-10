@@ -16,14 +16,17 @@ object TvBackupManager {
 
     fun encode(s: TvLauncherSettings): String {
         val pinned = JSONArray().also { a -> s.pinnedPackages.forEach { a.put(it) } }
-        return JSONObject()
+        val json = JSONObject()
             .put("app", APP_ID)
             .put("version", VERSION)
             .put("iconStyle", s.iconStyle.name)
             .put("showContentPreview", s.showContentPreview)
             .put("showNonTvApps", s.showNonTvApps)
             .put("pinned", pinned)
-            .toString(2)
+        if (s.jellyfinUrl.isNotBlank()) json.put("jellyfinUrl", s.jellyfinUrl)
+        if (s.jellyfinApiKey.isNotBlank()) json.put("jellyfinApiKey", s.jellyfinApiKey)
+        if (s.jellyfinUserId.isNotBlank()) json.put("jellyfinUserId", s.jellyfinUserId)
+        return json.toString(2)
     }
 
     /** Devuelve null si el JSON es inválido o pertenece a otra app/versión. */
@@ -40,6 +43,9 @@ object TvBackupManager {
             showContentPreview = o.optBoolean("showContentPreview", true),
             showNonTvApps = o.optBoolean("showNonTvApps", false),
             pinnedPackages = pinned,
+            jellyfinUrl = o.optString("jellyfinUrl", ""),
+            jellyfinApiKey = o.optString("jellyfinApiKey", ""),
+            jellyfinUserId = o.optString("jellyfinUserId", ""),
         )
     }
 

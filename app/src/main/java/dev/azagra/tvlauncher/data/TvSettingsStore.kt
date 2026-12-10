@@ -17,6 +17,9 @@ private object Keys {
     val preview = booleanPreferencesKey("show_preview")
     val nonTv = booleanPreferencesKey("show_non_tv")
     val pinned = stringPreferencesKey("pinned")
+    val jellyfinUrl = stringPreferencesKey("jellyfin_url")
+    val jellyfinApiKey = stringPreferencesKey("jellyfin_api_key")
+    val jellyfinUserId = stringPreferencesKey("jellyfin_user_id")
 }
 
 private const val SEP = "\n"
@@ -32,6 +35,9 @@ class TvSettingsStore(context: Context) {
             showContentPreview = p[Keys.preview] ?: true,
             showNonTvApps = p[Keys.nonTv] ?: false,
             pinnedPackages = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList(),
+            jellyfinUrl = p[Keys.jellyfinUrl].orEmpty(),
+            jellyfinApiKey = p[Keys.jellyfinApiKey].orEmpty(),
+            jellyfinUserId = p[Keys.jellyfinUserId].orEmpty(),
         )
     }
 
@@ -66,5 +72,8 @@ class TvSettingsStore(context: Context) {
         it[Keys.preview] = s.showContentPreview
         it[Keys.nonTv] = s.showNonTvApps
         it[Keys.pinned] = s.pinnedPackages.joinToString(SEP)
+        it[Keys.jellyfinUrl] = s.jellyfinUrl
+        it[Keys.jellyfinApiKey] = s.jellyfinApiKey
+        it[Keys.jellyfinUserId] = s.jellyfinUserId
     }
 }

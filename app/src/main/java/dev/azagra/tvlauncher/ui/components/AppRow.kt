@@ -55,9 +55,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -140,22 +140,28 @@ fun AppDockCard(
                 .drawBehind {
                     val alpha = glowAlpha.value
                     if (alpha > 0.01f) {
-                        val spread = 22.dp.toPx()
+                        // Resplandor elíptico que cae completamente a Color.Transparent dentro del área sin cortes rectos.
+                        val spreadX = 28.dp.toPx()
+                        val spreadY = 26.dp.toPx()
                         val center = Offset(size.width / 2f, size.height / 2f)
-                        val radius = maxOf(size.width, size.height) * 0.65f + spread
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    appColor.copy(alpha = alpha),
-                                    appColor.copy(alpha = alpha * 0.35f),
-                                    Color.Transparent,
+                        val radiusX = (size.width / 2f) + spreadX
+                        val scaleY = ((size.height / 2f) + spreadY) / radiusX
+                        withTransform({
+                            scale(scaleX = 1f, scaleY = scaleY, pivot = center)
+                        }) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to appColor.copy(alpha = alpha),
+                                    0.52f to appColor.copy(alpha = alpha * 0.48f),
+                                    0.80f to appColor.copy(alpha = alpha * 0.14f),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = radiusX,
                                 ),
+                                radius = radiusX,
                                 center = center,
-                                radius = radius,
-                            ),
-                            topLeft = Offset(-spread, -spread),
-                            size = Size(size.width + spread * 2f, size.height + spread * 2f),
-                        )
+                            )
+                        }
                     }
                 },
         ) {
@@ -294,6 +300,7 @@ fun AppDock(
     onMenu: (TvAppInfo) -> Unit,
     onMove: (String, Int) -> Unit,
     onStopMoving: () -> Unit,
+    onBackAtHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -345,7 +352,7 @@ fun AppDock(
     LazyRow(
         state = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
@@ -388,6 +395,10 @@ fun AppDock(
                             }
                             Key.DirectionRight -> {
                                 if (index < apps.lastIndex) focusIndex(index + 1)
+                                true
+                            }
+                            Key.Back -> {
+                                onBackAtHome()
                                 true
                             }
                             else -> false

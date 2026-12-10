@@ -201,6 +201,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     onMenu = { menuApp = it },
                                     onMove = viewModel::moveApp,
                                     onStopMoving = viewModel::stopMoving,
+                                    onBackAtHome = viewModel::goHome,
                                 )
                             } else {
                                 EmptyHint(stringResource(R.string.apps_empty))

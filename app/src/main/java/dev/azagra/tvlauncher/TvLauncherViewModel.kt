@@ -115,17 +115,26 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             combine(
                 focusedPackage.debounce(WALLPAPER_DEBOUNCE_MS).distinctUntilChanged(),
-                settingsStore.settings.map { it.showContentPreview }.distinctUntilChanged(),
+                settingsStore.settings,
                 previews.invalidations.onStart { emit(Unit) },
-            ) { pkg, enabled, _ -> pkg to enabled }
-                .flatMapLatest { (pkg, enabled) ->
+            ) { pkg, settings, _ -> pkg to settings }
+                .flatMapLatest { (pkg, settings) ->
                     flow {
                         if (pkg == null) {
                             emit(null)
                         } else {
                             val app = appsRepo.apps.value.firstOrNull { it.packageName == pkg }
                             val label = app?.label ?: pkg
-                            val items = if (enabled) previews.load(pkg) else emptyList()
+                            val items = if (settings.showContentPreview) {
+                                previews.load(
+                                    packageName = pkg,
+                                    jellyfinUrl = settings.jellyfinUrl,
+                                    jellyfinApiKey = settings.jellyfinApiKey,
+                                    jellyfinUserId = settings.jellyfinUserId,
+                                )
+                            } else {
+                                emptyList()
+                            }
                             if (items.isNotEmpty()) {
                                 val (title, subtitle) = previews.sectionTexts(pkg, label)
                                 emit(

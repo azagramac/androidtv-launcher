@@ -7,7 +7,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,7 +126,7 @@ fun AmbientWallpaperLayer(
             when (current) {
                 is WallpaperTarget.Backdrop -> FullScreenBackdrop(current.url)
                 is WallpaperTarget.PosterCollage -> DiagonalPosterCollage(current.posterUrls)
-                is WallpaperTarget.BrandFallback -> BrandAmbientWallpaper(current.banner)
+                is WallpaperTarget.BrandFallback -> BrandAmbientWallpaper(ambientAccent.value)
             }
         }
     }
@@ -186,24 +185,24 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
     val context = LocalContext.current
     val tiles = remember(posterUrls) {
         if (posterUrls.isEmpty()) emptyList()
-        else List(12) { idx -> posterUrls[idx % posterUrls.size] }
+        else List(18) { idx -> posterUrls[idx % posterUrls.size] }
     }
     Box(Modifier.fillMaxSize()) {
-        // Mosaico diagonal inclinado -14° a opacidad tenue (0.22f) acelerado por GPU via graphicsLayer.
+        // Mosaico diagonal inclinado -14° a opacidad tenue (0.24f) acelerado por GPU via graphicsLayer.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .fillMaxWidth(0.78f)
-                .fillMaxHeight(0.85f)
+                .fillMaxWidth(0.90f)
+                .fillMaxHeight(0.92f)
                 .graphicsLayer {
                     rotationZ = -14f
-                    scaleX = 1.25f
-                    scaleY = 1.25f
-                    alpha = 0.22f
+                    scaleX = 1.28f
+                    scaleY = 1.28f
+                    alpha = 0.24f
                 },
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            for (row in 0 until 2) {
+            for (row in 0 until 3) {
                 Row(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -237,8 +236,8 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to WallpaperBase.copy(alpha = 0.60f),
-                        0.32f to WallpaperBase.copy(alpha = 0.20f),
+                        0.0f to WallpaperBase.copy(alpha = 0.62f),
+                        0.32f to WallpaperBase.copy(alpha = 0.22f),
                         0.60f to WallpaperBase.copy(alpha = 0.88f),
                         1.0f to WallpaperBase.copy(alpha = 0.98f),
                     ),
@@ -259,41 +258,36 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
     }
 }
 
+/** Fondo ambiental cromático suave sin logos gigantes como marca de agua. */
 @Composable
-private fun BrandAmbientWallpaper(banner: ImageBitmap?) {
-    Box(Modifier.fillMaxSize()) {
-        if (banner != null) {
-            Image(
-                bitmap = banner,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = 0.26f },
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to WallpaperBase.copy(alpha = 0.72f),
-                            0.35f to WallpaperBase.copy(alpha = 0.45f),
-                            0.72f to WallpaperBase.copy(alpha = 0.92f),
-                            1.0f to WallpaperBase.copy(alpha = 0.98f),
+private fun BrandAmbientWallpaper(accentColor: Color) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                // Aurora principal arriba-derecha en el color dominante de la app
+                drawRect(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.26f),
+                            accentColor.copy(alpha = 0.08f),
+                            Color.Transparent,
                         ),
+                        center = Offset(size.width * 0.76f, size.height * 0.20f),
+                        radius = size.width * 0.68f,
                     ),
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to WallpaperBase.copy(alpha = 0.82f),
-                            0.50f to WallpaperBase.copy(alpha = 0.35f),
-                            1.0f to Color.Transparent,
+                )
+                // Profundidad secundaria sutil abajo-izquierda
+                drawRect(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.12f),
+                            Color.Transparent,
                         ),
+                        center = Offset(size.width * 0.18f, size.height * 0.82f),
+                        radius = size.width * 0.50f,
                     ),
-            )
-        }
-    }
+                )
+            },
+    )
 }
