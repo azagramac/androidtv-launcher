@@ -88,12 +88,14 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     LaunchedEffect(state.tab, state.homeTick, hasApps) {
         if (state.movingPackage != null) return@LaunchedEffect
         withFrameNanos { }
+        withFrameNanos { }
         val target = when (state.tab) {
             NavTab.HOME -> dockFocus
             NavTab.APPS -> gridFocus
             NavTab.SETTINGS -> drawerFocus
         }
-        runCatching { target.requestFocus() }
+        val res = runCatching { target.requestFocus() }
+        TvDiagLog.focus("tabInitialFocus", "tab=${state.tab} homeTick=${state.homeTick} ok=${res.isSuccess}")
     }
 
     // Mensajes puntuales (exportar/importar) como Toast del sistema.
@@ -178,6 +180,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     apps = homeApps,
                                     style = state.settings.iconStyle,
                                     firstItemFocus = dockFocus,
+                                    homeTick = state.homeTick,
                                     movingPackage = state.movingPackage,
                                     accentColor = accentTokens.buttonContainer,
                                     onAccentColor = accentTokens.onButtonContainer,

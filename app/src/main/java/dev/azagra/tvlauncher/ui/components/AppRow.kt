@@ -222,6 +222,7 @@ fun AppDock(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
     firstItemFocus: FocusRequester,
+    homeTick: Int,
     movingPackage: String?,
     accentColor: Color,
     onAccentColor: Color,
@@ -235,6 +236,16 @@ fun AppDock(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val requesters = remember { HashMap<String, FocusRequester>() }
+
+    // Al pulsar HOME (homeTick), vuelve al inicio del dock y garantiza foco en la primera tarjeta.
+    LaunchedEffect(homeTick) {
+        if (homeTick > 0 && apps.isNotEmpty() && movingPackage == null) {
+            listState.scrollToItem(0)
+            withFrameNanos { }
+            val res = runCatching { requesters[apps.first().key]?.requestFocus() ?: firstItemFocus.requestFocus() }
+            TvDiagLog.focus("dockHomeReset", "homeTick=$homeTick ok=${res.isSuccess}")
+        }
+    }
 
     // Mantiene el foco y el scroll siempre sobre la tarjeta que se está moviendo.
     LaunchedEffect(movingPackage, apps) {
