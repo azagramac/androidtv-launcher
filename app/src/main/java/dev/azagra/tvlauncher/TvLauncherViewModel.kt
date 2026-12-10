@@ -6,21 +6,20 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.NetworkState
+import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.data.TvBackupManager
 import dev.azagra.tvlauncher.data.TvLauncherSettings
-import dev.azagra.tvlauncher.data.TvPreviewItem
-import dev.azagra.tvlauncher.data.TvPreviewState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,7 +42,8 @@ data class TvLauncherUiState(
     val settings: TvLauncherSettings = TvLauncherSettings(),
     val network: NetworkState = NetworkState.Disconnected,
     val clock: ClockState = ClockState(""),
-    val preview: TvPreviewState = TvPreviewState.Idle,
+    val preview: AppHomePreviewState? = null,
+    val focusedPreviewBackdrop: String? = null,
     val accentColor: Int = DEFAULT_ACCENT,
     val movingPackage: String? = null,
     val developerOptionsAvailable: Boolean = false,
@@ -51,14 +51,15 @@ data class TvLauncherUiState(
     val message: UiMessage? = null,
 ) {
     companion object {
-        const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
+        const val DEFAULT_ACCENT = TvAppInfo.DEFAULT_APP_ACCENT
     }
 }
 
 @Immutable
 private data class LocalState(
     val tab: NavTab = NavTab.HOME,
-    val preview: TvPreviewState = TvPreviewState.Idle,
+    val preview: AppHomePreviewState? = null,
+    val focusedPreviewBackdrop: String? = null,
     val accent: Int = TvLauncherUiState.DEFAULT_ACCENT,
     val movingPackage: String? = null,
     val developerOptionsAvailable: Boolean = false,
@@ -95,6 +96,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             network = network,
             clock = clock,
             preview = l.preview,
+            focusedPreviewBackdrop = l.focusedPreviewBackdrop,
             accentColor = l.accent,
             movingPackage = l.movingPackage,
             developerOptionsAvailable = l.developerOptionsAvailable,
@@ -104,44 +106,53 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TvLauncherUiState())
 
     init {
-        // Mostrar/ocultar apps no-TV reconfigura el repositorio (carga en IO).
         viewModelScope.launch {
             settingsStore.settings.map { it.showNonTvApps }.distinctUntilChanged()
                 .collect { appsRepo.setShowNonTvApps(it) }
         }
 
-        // Color ambiental de la app enfocada: debounce para no saturar CPU al recorrer filas rápido.
-        viewModelScope.launch {
-            focusedPackage.debounce(FOCUS_DEBOUNCE_MS).distinctUntilChanged().collectLatest { pkg ->
-                val c = pkg?.let { appsRepo.accentColor(it) } ?: TvLauncherUiState.DEFAULT_ACCENT
-                local.update { it.copy(accent = c) }
-            }
-        }
-
-        // Previsualización de contenido: debounce + cancelación (flatMapLatest) + invalidación por ContentObserver.
+        // Fondo ambiental + carrusel contextual con debounce(140ms) para navegación rápida sin tirones.
         viewModelScope.launch {
             combine(
-                focusedPackage.debounce(FOCUS_DEBOUNCE_MS).distinctUntilChanged(),
+                focusedPackage.debounce(WALLPAPER_DEBOUNCE_MS).distinctUntilChanged(),
                 settingsStore.settings.map { it.showContentPreview }.distinctUntilChanged(),
                 previews.invalidations.onStart { emit(Unit) },
-            ) { pkg, enabled, _ -> if (enabled) pkg else null }
-                .flatMapLatest { pkg ->
+            ) { pkg, enabled, _ -> pkg to enabled }
+                .flatMapLatest { (pkg, enabled) ->
                     flow {
                         if (pkg == null) {
-                            emit(TvPreviewState.Idle)
+                            emit(null)
                         } else {
-                            emit(TvPreviewState.Loading)
-                            val items = previews.load(pkg)
+                            val app = appsRepo.apps.value.firstOrNull { it.packageName == pkg }
+                            val label = app?.label ?: pkg
+                            val items = if (enabled) previews.load(pkg) else emptyList()
                             if (items.isNotEmpty()) {
-                                emit(TvPreviewState.Content(pkg, items))
+                                val (title, subtitle) = previews.sectionTexts(pkg, label)
+                                emit(
+                                    AppHomePreviewState.RichContent(
+                                        packageName = pkg,
+                                        sectionTitle = title,
+                                        sectionSubtitle = subtitle,
+                                        items = items,
+                                        usePosterCollageWallpaper = previews.isJellyfinPackage(pkg),
+                                    ),
+                                )
                             } else {
-                                val label = appsRepo.apps.value.firstOrNull { it.packageName == pkg }?.label ?: pkg
-                                emit(TvPreviewState.FallbackBanner(pkg, label, appsRepo.banner(pkg)))
+                                val banner = app?.banner ?: appsRepo.banner(pkg)
+                                emit(
+                                    AppHomePreviewState.AmbientBrandOnly(
+                                        packageName = pkg,
+                                        appLabel = label,
+                                        fallbackBanner = banner,
+                                    ),
+                                )
                             }
                         }
                     }
                 }
-                .collect { p -> local.update { it.copy(preview = p) } }
+                .collect { p ->
+                    local.update { it.copy(preview = p, focusedPreviewBackdrop = null) }
+                }
         }
     }
 
@@ -163,16 +174,25 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
     }
 
+    /** Reacción instantánea (0 ms) del color acento para el aura del dock; el wallpaper usa debounce(140ms). */
     fun onAppFocused(app: TvAppInfo) {
         if (focusedPackage.value != app.packageName) {
             TvDiagLog.focus("appFocused", "pkg=${app.packageName} label=${app.label}")
         }
         focusedPackage.value = app.packageName
+        local.update { it.copy(accent = app.accentColor, focusedPreviewBackdrop = null) }
+    }
+
+    /** Al navegar por las tarjetas del carrusel superior, actualiza el backdrop a pantalla completa. */
+    fun onPreviewItemFocused(item: PreviewMediaItem) {
+        if (item.backdropUrl.isNotBlank()) {
+            local.update { it.copy(focusedPreviewBackdrop = item.backdropUrl) }
+        }
     }
 
     fun clearMessage() = local.update { it.copy(message = null) }
 
-    // --- Modo mover (reordenar directamente con D-Pad como el launcher oficial) ---
+    // --- Modo mover ---
     fun startMoving(app: TvAppInfo) {
         TvDiagLog.action("startMoving", "pkg=${app.packageName} label=${app.label}")
         local.update { it.copy(tab = NavTab.HOME, movingPackage = app.packageName) }
@@ -194,10 +214,11 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Acciones sobre apps ---
     fun launchApp(app: TvAppInfo) = appsRepo.launchApp(app)
-    fun launchPreview(item: TvPreviewItem) {
+    fun launchPreview(item: PreviewMediaItem) {
         TvDiagLog.action("launchPreview", "pkg=${item.packageName} id=${item.id} title=${item.title}")
         previews.launch(item)
     }
+
     fun openAppInfo(app: TvAppInfo) = appsRepo.openAppInfo(app.packageName)
     fun uninstallApp(app: TvAppInfo) = appsRepo.uninstall(app.packageName)
     fun togglePin(app: TvAppInfo) {
@@ -205,7 +226,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { settingsStore.togglePin(app.packageName) }
     }
 
-    // --- Ajustes del sistema (Intents reales con fallback seguro) ---
+    // --- Ajustes del sistema ---
     fun openSystemSettings() = appsRepo.openSystemSettings(Settings.ACTION_SETTINGS)
 
     fun openNetworkSettings() {
@@ -270,6 +291,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private companion object {
-        const val FOCUS_DEBOUNCE_MS = 190L
+        const val WALLPAPER_DEBOUNCE_MS = 140L
     }
 }

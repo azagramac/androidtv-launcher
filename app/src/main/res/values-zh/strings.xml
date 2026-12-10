@@ -9,9 +9,6 @@
     <string name="action_unpin">取消固定</string>
     <string name="action_app_info">应用信息</string>
     <string name="action_uninstall">卸载</string>
-    <string name="preview_continue_watching">继续观看</string>
-    <string name="preview_latest">最新内容</string>
-    <string name="preview_open_app">打开应用</string>
     <string name="apps_empty">未找到应用</string>
     <string name="favorites_empty">请在“应用”标签页中固定您喜爱的应用</string>
     <string name="settings_title">快捷设置</string>
@@ -41,4 +38,8 @@
     <string name="settings_section_appearance">外观</string>
     <string name="settings_export_short">导出</string>
     <string name="settings_import_short">导入</string>
+    <string name="section_jellyfin_title">%1$s 最近添加</string>
+    <string name="section_jellyfin_subtitle">本地服务器上的电影和剧集</string>
+    <string name="section_app_title">%1$s 精选内容</string>
+    <string name="section_app_subtitle">最新上线与热门推荐</string>
 </resources>

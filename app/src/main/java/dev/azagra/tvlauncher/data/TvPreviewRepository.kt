@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher.data
 
+import android.app.SearchManager
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +15,8 @@ import android.os.Looper
 import android.provider.BaseColumns
 import android.util.LruCache
 import androidx.tvprovider.media.tv.TvContractCompat
+import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.TvDiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,29 +24,29 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 
 /**
- * Lee novedades / "continuar viendo" publicadas por cada app en el TvProvider estándar.
- * Solo lectura, en Dispatchers.IO y con LIMIT 10. Se invalida por ContentObserver (sin polling).
- * Si la app no publica nada (o el sistema deniega el acceso) devuelve lista vacía -> fallback de banner en la UI.
+ * Proveedor modular de contenido para la pantalla Inicio:
+ *  1) Lee Watch Next y PreviewPrograms publicados por cada app en TvProvider (estándar Android TV).
+ *  2) Para Jellyfin (org.jellyfin.androidtv), si TvProvider está restringido o vacío, consulta
+ *     directamente su MediaContentProvider exportado (content://org.jellyfin.androidtv.content/suggestions/...).
+ *  3) Si no hay feed disponible, devuelve lista vacía -> la UI muestra AmbientBrandOnly.
  */
 class TvPreviewRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
-    private val cache = LruCache<String, List<TvPreviewItem>>(24)
+    private val cache = LruCache<String, List<PreviewMediaItem>>(24)
 
     private val _invalidations = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
-    /** Emite cuando cambian los datos de TvProvider (caché ya invalidada). */
     val invalidations: SharedFlow<Unit> = _invalidations
 
     private var observer: ContentObserver? = null
 
-    /** Registra el ContentObserver solo mientras la UI es visible. */
     fun setUiVisible(visible: Boolean) {
         if (visible) {
-            cache.evictAll() // pudimos perder cambios mientras estábamos en segundo plano
+            cache.evictAll()
             if (observer != null) return
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
@@ -62,16 +66,36 @@ class TvPreviewRepository(context: Context) {
         }
     }
 
-    suspend fun load(packageName: String): List<TvPreviewItem> = withContext(Dispatchers.IO) {
+    fun isJellyfinPackage(packageName: String): Boolean =
+        packageName == JELLYFIN_PKG || packageName == JELLYFIN_DEBUG_PKG
+
+    suspend fun load(packageName: String): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
         cache.get(packageName)?.let { return@withContext it }
         val items = runCatching {
             val watchNext = queryWatchNext(packageName)
             val remaining = MAX_ITEMS - watchNext.size
-            watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
-        }.getOrDefault(emptyList()) // SecurityException u otros: la UI mostrará el fallback
+            val fromTvProvider = watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
+            if (fromTvProvider.isNotEmpty()) {
+                fromTvProvider
+            } else if (isJellyfinPackage(packageName)) {
+                queryJellyfinProvider(packageName)
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+        TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
         cache.put(packageName, items)
         items
     }
+
+    fun sectionTexts(packageName: String, appLabel: String): Pair<String, String> =
+        if (isJellyfinPackage(packageName)) {
+            appContext.getString(R.string.section_jellyfin_title, appLabel) to
+                appContext.getString(R.string.section_jellyfin_subtitle)
+        } else {
+            appContext.getString(R.string.section_app_title, appLabel) to
+                appContext.getString(R.string.section_app_subtitle)
+        }
 
     private fun limitedQuery(uri: Uri, projection: Array<String>, selection: String, args: Array<String>, sort: String?) =
         resolver.query(
@@ -86,8 +110,8 @@ class TvPreviewRepository(context: Context) {
             null,
         )
 
-    private fun queryWatchNext(pkg: String): List<TvPreviewItem> {
-        val out = ArrayList<TvPreviewItem>()
+    private fun queryWatchNext(pkg: String): List<PreviewMediaItem> {
+        val out = ArrayList<PreviewMediaItem>()
         limitedQuery(
             TvContractCompat.WatchNextPrograms.CONTENT_URI,
             WATCH_NEXT_PROJECTION,
@@ -96,14 +120,13 @@ class TvPreviewRepository(context: Context) {
             "${TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS} DESC",
         )?.use { c ->
             while (c.moveToNext() && out.size < MAX_ITEMS) {
-                out += c.toPreviewItem(pkg, isWatchNext = true)
+                out += c.toPreviewItem(pkg, prefix = "wn")
             }
         }
         return out
     }
 
-    private fun queryPreview(pkg: String, limit: Int): List<TvPreviewItem> {
-        // Solo canales visibles (browsable) de tipo preview publicados por la app.
+    private fun queryPreview(pkg: String, limit: Int): List<PreviewMediaItem> {
         val channelIds = ArrayList<Long>()
         resolver.query(
             TvContractCompat.Channels.CONTENT_URI,
@@ -124,7 +147,7 @@ class TvPreviewRepository(context: Context) {
             }
         }
         if (channelIds.isEmpty()) return emptyList()
-        val out = ArrayList<TvPreviewItem>()
+        val out = ArrayList<PreviewMediaItem>()
         limitedQuery(
             TvContractCompat.PreviewPrograms.CONTENT_URI,
             PREVIEW_PROJECTION,
@@ -134,28 +157,72 @@ class TvPreviewRepository(context: Context) {
             "${TvContractCompat.PreviewPrograms.COLUMN_WEIGHT} DESC",
         )?.use { c ->
             while (c.moveToNext() && out.size < limit) {
-                out += c.toPreviewItem(pkg, isWatchNext = false)
+                out += c.toPreviewItem(pkg, prefix = "pr")
             }
         }
         return out
     }
 
-    private fun Cursor.toPreviewItem(pkg: String, isWatchNext: Boolean): TvPreviewItem {
+    /**
+     * Integración directa con el MediaContentProvider exportado de jellyfin-androidtv
+     * (org.jellyfin.androidtv.content / ImageProvider). Funciona aunque TvProvider esté restringido.
+     */
+    private fun queryJellyfinProvider(pkg: String): List<PreviewMediaItem> {
+        val uri = Uri.parse("content://$pkg.content/suggestions/${SearchManager.SUGGEST_URI_PATH_QUERY}")
+            .buildUpon()
+            .appendQueryParameter(SearchManager.SUGGEST_PARAMETER_LIMIT, MAX_ITEMS.toString())
+            .build()
+        for (term in listOf("", "a", "e")) {
+            val out = ArrayList<PreviewMediaItem>()
+            runCatching {
+                resolver.query(uri, null, null, arrayOf(term), null)?.use { c ->
+                    while (c.moveToNext() && out.size < MAX_ITEMS) {
+                        val itemId = c.stringOrNull(SearchManager.SUGGEST_COLUMN_INTENT_DATA)
+                            ?: c.stringOrNull(BaseColumns._ID)
+                            ?: continue
+                        val title = c.stringOrNull(SearchManager.SUGGEST_COLUMN_TEXT_1).orEmpty()
+                        if (title.isBlank()) continue
+                        val tagline = c.stringOrNull(SearchManager.SUGGEST_COLUMN_TEXT_2)
+                        val year = c.stringOrNull(SearchManager.SUGGEST_COLUMN_PRODUCTION_YEAR)
+                        val subtitle = listOfNotNull(
+                            tagline?.takeIf { it.isNotBlank() },
+                            year?.takeIf { it.isNotBlank() },
+                        ).joinToString(" • ")
+                        val img = c.stringOrNull(SearchManager.SUGGEST_COLUMN_RESULT_CARD_IMAGE).orEmpty()
+                        out += PreviewMediaItem(
+                            id = "jf-$itemId",
+                            packageName = pkg,
+                            title = title,
+                            subtitle = subtitle,
+                            backdropUrl = img,
+                            posterUrl = img.ifBlank { null },
+                            deepLinkUri = Uri.parse("$JELLYFIN_ITEM_SCHEME://$itemId"),
+                            playbackProgress = null,
+                        )
+                    }
+                }
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    private fun Cursor.toPreviewItem(pkg: String, prefix: String): PreviewMediaItem {
         val id = longOrDefault(BaseColumns._ID, 0L)
         val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
-        val subtitle = stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION)
-        val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI)
+        val subtitle = stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
+        val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI).orEmpty()
         val intentUri = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI)
         val pos = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, 0)
         val dur = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS, 0)
-        return TvPreviewItem(
-            id = id,
+        return PreviewMediaItem(
+            id = "$prefix-$id",
             packageName = pkg,
             title = title,
             subtitle = subtitle,
-            posterArtUri = poster,
-            intentUri = intentUri,
-            isWatchNext = isWatchNext,
+            backdropUrl = poster,
+            posterUrl = poster.ifBlank { null },
+            deepLinkUri = intentUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
             playbackProgress = progress(pos, dur),
         )
     }
@@ -178,11 +245,20 @@ class TvPreviewRepository(context: Context) {
     private fun progress(position: Int, duration: Int): Float? =
         if (duration > 0 && position > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
 
-    fun launch(item: TvPreviewItem) {
-        val raw = item.intentUri ?: return
+    fun launch(item: PreviewMediaItem) {
+        val uri = item.deepLinkUri ?: return
         runCatching {
-            val i = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
-            // Solo permitimos abrir contenido de la propia app que lo publicó.
+            if (uri.scheme == JELLYFIN_ITEM_SCHEME) {
+                val itemId = uri.host ?: return
+                val i = Intent(Intent.ACTION_VIEW)
+                    .setComponent(ComponentName(item.packageName, "org.jellyfin.androidtv.ui.startup.StartupActivity"))
+                    .putExtra("ItemId", itemId)
+                    .putExtra("ItemIsUserView", false)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(i)
+                return
+            }
+            val i = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
             if (i.component == null) i.setPackage(item.packageName)
             i.selector = null
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -191,7 +267,10 @@ class TvPreviewRepository(context: Context) {
     }
 
     private companion object {
-        const val MAX_ITEMS = 10
+        const val MAX_ITEMS = 12
+        const val JELLYFIN_PKG = "org.jellyfin.androidtv"
+        const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
+        const val JELLYFIN_ITEM_SCHEME = "jellyfin-item"
 
         val CHANNEL_PROJECTION = arrayOf(
             BaseColumns._ID,

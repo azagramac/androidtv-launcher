@@ -9,9 +9,6 @@
     <string name="action_unpin">Desfijar</string>
     <string name="action_app_info">Información de la aplicación</string>
     <string name="action_uninstall">Desinstalar</string>
-    <string name="preview_continue_watching">Seguir viendo</string>
-    <string name="preview_latest">Últimas novedades</string>
-    <string name="preview_open_app">Abrir aplicación</string>
     <string name="apps_empty">No se han encontrado aplicaciones</string>
     <string name="favorites_empty">Fija tus aplicaciones favoritas desde la pestaña Aplicaciones</string>
     <string name="settings_title">Ajustes rápidos</string>
@@ -41,4 +38,8 @@
     <string name="settings_section_appearance">Apariencia</string>
     <string name="settings_export_short">Exportar</string>
     <string name="settings_import_short">Importar</string>
+    <string name="section_jellyfin_title">Añadido recientemente en %1$s</string>
+    <string name="section_jellyfin_subtitle">Películas y series en tu servidor local</string>
+    <string name="section_app_title">Novedades en %1$s</string>
+    <string name="section_app_subtitle">Últimos estrenos y populares</string>
 </resources>

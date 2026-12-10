@@ -13,7 +13,8 @@ HSPLdev/azagra/tvlauncher/data/ModelsKt;->**(**)**
 HSPLdev/azagra/tvlauncher/ui/TvLauncherRootKt;->**(**)**
 HSPLdev/azagra/tvlauncher/ui/components/TopBarKt;->**(**)**
 HSPLdev/azagra/tvlauncher/ui/components/AppRowKt;->**(**)**
-HSPLdev/azagra/tvlauncher/ui/components/PreviewHeroKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/AmbientWallpaperLayerKt;->**(**)**
+HSPLdev/azagra/tvlauncher/ui/components/ContextualContentRowKt;->**(**)**
 HSPLdev/azagra/tvlauncher/ui/components/SettingsDrawerKt;->**(**)**
 HSPLdev/azagra/tvlauncher/ui/theme/TvThemeKt;->**(**)**
 HSPLandroidx/compose/foundation/lazy/**;->**(**)**

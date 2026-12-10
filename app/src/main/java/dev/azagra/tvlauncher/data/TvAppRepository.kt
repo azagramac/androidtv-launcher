@@ -133,6 +133,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
                     isTvApp = key in tvKeys,
                     icon = loadIcon(ri, key),
                     banner = loadBannerSync(ri, ai.packageName),
+                    accentColor = extractAccentSync(ai.packageName),
                 )
             }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -153,17 +154,41 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         return out
     }
 
-    /** Color dominante ligero (bitmap 48x48 + Palette), cacheado. Siempre fuera del hilo principal. */
-    suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
-        accentCache.get(packageName)?.let { return@withContext it }
-        val color = runCatching {
-            val small = pm.getApplicationIcon(packageName).toBitmap(48, 48)
-            val p = Palette.from(small).maximumColorCount(8).generate()
+    /** Color dominante vibrante (48x48 + Palette + fallbacks de marca para iconos blancos/neutros), cacheado. */
+    private fun extractAccentSync(packageName: String): Int {
+        accentCache.get(packageName)?.let { return it }
+        val known = KNOWN_BRAND_COLORS[packageName]
+        val color = known ?: runCatching {
+            val drawable = runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+                ?: pm.getApplicationIcon(packageName)
+            val small = drawable.toBitmap(48, 48)
+            val p = Palette.from(small).maximumColorCount(12).generate()
             small.recycle()
-            (p.vibrantSwatch ?: p.dominantSwatch)?.rgb
+            pickVibrantColor(p)
         }.getOrNull() ?: DEFAULT_ACCENT
         accentCache.put(packageName, color)
-        color
+        return color
+    }
+
+    private fun pickVibrantColor(palette: Palette): Int? {
+        val candidates = listOfNotNull(
+            palette.vibrantSwatch,
+            palette.lightVibrantSwatch,
+            palette.darkVibrantSwatch,
+            palette.dominantSwatch,
+        )
+        for (swatch in candidates) {
+            val hsl = swatch.hsl
+            // Evitar colores casi grises (saturación baja) o casi negros/blancos.
+            if (hsl[1] >= 0.25f && hsl[2] in 0.18f..0.85f) {
+                return swatch.rgb
+            }
+        }
+        return palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb
+    }
+
+    suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
+        extractAccentSync(packageName)
     }
 
     private fun loadBannerSync(ri: ResolveInfo, packageName: String): ImageBitmap? {
@@ -258,6 +283,24 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         const val ICON_PX = 160
         const val BANNER_W = 480
         const val BANNER_H = 270
-        const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
+        const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
+
+        // Colores vibrantes de marca para apps cuyos iconos son mayoritariamente blancos/monocromáticos.
+        val KNOWN_BRAND_COLORS = mapOf(
+            "com.google.android.youtube.tv" to 0xFFFF2A2A.toInt(),
+            "com.google.android.youtube" to 0xFFFF2A2A.toInt(),
+            "com.amazon.amazonvideo.livingroom" to 0xFF00A8E1.toInt(),
+            "com.disney.disneyplus" to 0xFF00D2D3.toInt(),
+            "org.jellyfin.androidtv" to 0xFFAA5CC3.toInt(),
+            "org.jellyfin.androidtv.debug" to 0xFFAA5CC3.toInt(),
+            "com.android.vending" to 0xFF34A853.toInt(),
+            "com.google.android.play.games" to 0xFF00C853.toInt(),
+            "com.netflix.ninja" to 0xFFE50914.toInt(),
+            "com.wbd.stream" to 0xFF2B6CFF.toInt(),
+            "com.spotify.tv.android" to 0xFF1DB954.toInt(),
+            "com.plexapp.android" to 0xFFE5A00D.toInt(),
+            "org.xbmc.kodi" to 0xFF17B2E7.toInt(),
+            "tv.twitch.android.app" to 0xFF9146FF.toInt(),
+        )
     }
 }

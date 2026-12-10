@@ -9,9 +9,6 @@
     <string name="action_unpin">固定を解除</string>
     <string name="action_app_info">アプリ情報</string>
     <string name="action_uninstall">アンインストール</string>
-    <string name="preview_continue_watching">続きを見る</string>
-    <string name="preview_latest">新着コンテンツ</string>
-    <string name="preview_open_app">アプリを開く</string>
     <string name="apps_empty">アプリが見つかりません</string>
     <string name="favorites_empty">「アプリ」タブからお気に入りのアプリを固定してください</string>
     <string name="settings_title">クイック設定</string>
@@ -41,4 +38,8 @@
     <string name="settings_section_appearance">外観</string>
     <string name="settings_export_short">書き出し</string>
     <string name="settings_import_short">読み込み</string>
+    <string name="section_jellyfin_title">%1$s に最近追加</string>
+    <string name="section_jellyfin_subtitle">ローカルサーバーの映画と番組</string>
+    <string name="section_app_title">%1$s の新着</string>
+    <string name="section_app_subtitle">最新作と人気作品</string>
 </resources>

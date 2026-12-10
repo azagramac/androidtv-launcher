@@ -1,6 +1,10 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.os.SystemClock
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,11 +49,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -58,8 +68,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -76,131 +88,178 @@ private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
 
 /**
- * Tarjeta 16:9 de aplicación: banner oficial Leanback a sangre (sin doble caja) o icono redondeado centrado.
- * Soporta estado visual de "Modo mover" (estilo launcher oficial de Android TV) y evita clicks fantasma tras long-press.
+ * Capa 3: Tarjeta de aplicación del dock con aura luminosa trasera (radialGradient en drawBehind),
+ * escalado spring expresivo y borde reactivo al color dominante de cada icono.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun AppCard(
+fun AppDockCard(
     app: TvAppInfo,
     style: IconContainerStyle,
+    appColor: Color,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
     modifier: Modifier = Modifier,
     isMoving: Boolean = false,
-    accentColor: Color = TvColors.Accent,
     onAccentColor: Color = TvColors.OnAccent,
 ) {
     val shape = RoundedCornerShape(style.cornerDp.dp)
     var isFocused by remember { mutableStateOf(false) }
     var lastLongClickAt by remember { mutableLongStateOf(0L) }
+    val active = isFocused || isMoving
+
+    val scale = animateFloatAsState(
+        targetValue = if (isMoving) 1.10f else if (isFocused) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "dockCardScale",
+    )
+    val glowAlpha = animateFloatAsState(
+        targetValue = if (active) 0.48f else 0f,
+        animationSpec = tween(260),
+        label = "dockCardGlow",
+    )
+    val luminousBorder = animateColorAsState(
+        targetValue = if (active) lerp(appColor, Color.White, 0.35f) else TvColors.SubtleBorder,
+        animationSpec = tween(300),
+        label = "dockCardBorder",
+    )
 
     Column(
-        modifier = Modifier.width(CARD_WIDTH),
+        modifier = Modifier
+            .width(CARD_WIDTH)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            onClick = {
-                val elapsed = SystemClock.uptimeMillis() - lastLongClickAt
-                // Evita que el KeyUp de una pulsación larga lance la app inmediatamente.
-                if (elapsed > 500L) {
-                    TvDiagLog.action("cardClick", "pkg=${app.packageName}")
-                    onClick(app)
-                } else {
-                    TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
-                }
-            },
-            onLongClick = {
-                lastLongClickAt = SystemClock.uptimeMillis()
-                TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
-                onMenu(app)
-            },
-            modifier = modifier
+        Box(
+            modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
-                .onFocusChanged {
-                    isFocused = it.isFocused
-                    if (it.isFocused) onFocused(app)
-                }
-                .onKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyUp && e.key == Key.Menu) {
-                        onMenu(app)
-                        true
-                    } else {
-                        false
+                .drawBehind {
+                    val alpha = glowAlpha.value
+                    if (alpha > 0.01f) {
+                        val spread = 22.dp.toPx()
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val radius = maxOf(size.width, size.height) * 0.65f + spread
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    appColor.copy(alpha = alpha),
+                                    appColor.copy(alpha = alpha * 0.35f),
+                                    Color.Transparent,
+                                ),
+                                center = center,
+                                radius = radius,
+                            ),
+                            topLeft = Offset(-spread, -spread),
+                            size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                        )
                     }
                 },
-            shape = ClickableSurfaceDefaults.shape(shape),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvColors.Surface2,
-                focusedContainerColor = TvColors.Surface3,
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = if (isMoving) 1.10f else 1.07f),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(
-                    BorderStroke(if (isMoving) 3.dp else 1.dp, if (isMoving) accentColor else TvColors.SubtleBorder),
-                    shape = shape,
-                ),
-                focusedBorder = Border(
-                    BorderStroke(if (isMoving) 3.dp else 2.5.dp, if (isMoving) accentColor else TvColors.FocusBorder),
-                    shape = shape,
-                ),
-            ),
         ) {
-            Box(Modifier.fillMaxSize()) {
-                val banner = app.banner
-                if (banner != null) {
-                    Image(
-                        bitmap = banner,
-                        contentDescription = app.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.linearGradient(listOf(TvColors.Surface3, TvColors.Surface1))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val icon = app.icon
-                        if (icon != null) {
-                            Image(
-                                bitmap = icon,
-                                contentDescription = app.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                            )
+            Surface(
+                onClick = {
+                    val elapsed = SystemClock.uptimeMillis() - lastLongClickAt
+                    if (elapsed > 500L) {
+                        TvDiagLog.action("cardClick", "pkg=${app.packageName}")
+                        onClick(app)
+                    } else {
+                        TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
+                    }
+                },
+                onLongClick = {
+                    lastLongClickAt = SystemClock.uptimeMillis()
+                    TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
+                    onMenu(app)
+                },
+                modifier = modifier
+                    .fillMaxSize()
+                    .onFocusChanged {
+                        isFocused = it.isFocused
+                        if (it.isFocused) onFocused(app)
+                    }
+                    .onKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyUp && e.key == Key.Menu) {
+                            onMenu(app)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                shape = ClickableSurfaceDefaults.shape(shape),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = TvColors.Surface2,
+                    focusedContainerColor = TvColors.Surface3,
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border(
+                        BorderStroke(if (active) 2.5.dp else 1.dp, luminousBorder.value),
+                        shape = shape,
+                    ),
+                    focusedBorder = Border(
+                        BorderStroke(2.5.dp, luminousBorder.value),
+                        shape = shape,
+                    ),
+                ),
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    val banner = app.banner
+                    if (banner != null) {
+                        Image(
+                            bitmap = banner,
+                            contentDescription = app.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(listOf(TvColors.Surface3, TvColors.Surface1))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val icon = app.icon
+                            if (icon != null) {
+                                Image(
+                                    bitmap = icon,
+                                    contentDescription = app.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(14.dp)),
+                                )
+                            }
                         }
                     }
-                }
 
-                if (isMoving) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0x6607080B)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
+                    if (isMoving) {
+                        Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accentColor)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                .fillMaxSize()
+                                .background(Color(0x6607080B)),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = stringResource(R.string.action_move),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = onAccentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(appColor)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = stringResource(R.string.action_move),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = onAccentColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -208,8 +267,11 @@ fun AppCard(
         }
         Text(
             text = app.label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (isFocused || isMoving) TvColors.OnSurface else TvColors.OnSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 14.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
@@ -221,10 +283,11 @@ fun AppCard(
 fun AppDock(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
+    colorCache: Map<String, Color>,
     firstItemFocus: FocusRequester,
+    upFocus: FocusRequester?,
     homeTick: Int,
     movingPackage: String?,
-    accentColor: Color,
     onAccentColor: Color,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
@@ -238,7 +301,6 @@ fun AppDock(
     val requesters = remember { HashMap<String, FocusRequester>() }
     var lastFocusedKey by remember { mutableStateOf<String?>(null) }
 
-    // Al pulsar HOME (homeTick), vuelve al inicio del dock y garantiza foco en la primera tarjeta.
     LaunchedEffect(homeTick) {
         if (homeTick > 0 && apps.isNotEmpty() && movingPackage == null) {
             listState.scrollToItem(0)
@@ -250,7 +312,6 @@ fun AppDock(
         }
     }
 
-    // Mantiene el foco y el scroll siempre sobre la tarjeta que se está moviendo.
     LaunchedEffect(movingPackage, apps) {
         if (movingPackage != null) {
             val idx = apps.indexOfFirst { it.packageName == movingPackage }
@@ -284,8 +345,8 @@ fun AppDock(
     LazyRow(
         state = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
             val itemRequester = remember(app.key) {
@@ -293,9 +354,12 @@ fun AppDock(
             }
             val isMoving = app.packageName == movingPackage
             val attachDockFocus = if (lastFocusedKey != null) app.key == lastFocusedKey else index == 0
+            val appColor = colorCache[app.packageName] ?: Color(app.accentColor)
+
             val baseMod = Modifier
                 .focusRequester(itemRequester)
                 .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
+                .then(if (upFocus != null && !isMoving) Modifier.focusProperties { up = upFocus } else Modifier)
                 .onPreviewKeyEvent { e ->
                     if (isMoving) {
                         when {
@@ -317,7 +381,6 @@ fun AppDock(
                             else -> false
                         }
                     } else if (e.type == KeyEventType.KeyDown) {
-                        // Navegación determinista izquierda/derecha: garantiza que nunca se quede atascado al final.
                         when (e.key) {
                             Key.DirectionLeft -> {
                                 if (index > 0) focusIndex(index - 1)
@@ -334,9 +397,10 @@ fun AppDock(
                     }
                 }
 
-            AppCard(
+            AppDockCard(
                 app = app,
                 style = style,
+                appColor = appColor,
                 onFocused = {
                     lastFocusedKey = it.key
                     onFocused(it)
@@ -345,7 +409,6 @@ fun AppDock(
                 onMenu = { if (!isMoving) onMenu(it) },
                 modifier = baseMod,
                 isMoving = isMoving,
-                accentColor = accentColor,
                 onAccentColor = onAccentColor,
             )
         }
@@ -356,6 +419,7 @@ fun AppDock(
 fun AppGrid(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
+    colorCache: Map<String, Color>,
     firstItemFocus: FocusRequester,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
@@ -365,18 +429,16 @@ fun AppGrid(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CARD_WIDTH),
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         items(apps, key = { it.key }) { app ->
-            AppCard(
+            AppDockCard(
                 app = app,
                 style = style,
-                onFocused = {
-                    lastFocusedKey = it.key
-                    onFocused(it)
-                },
+                appColor = colorCache[app.packageName] ?: Color(app.accentColor),
+                onFocused = onFocused,
                 onClick = onClick,
                 onMenu = onMenu,
                 modifier = if (app === apps.first()) Modifier.focusRequester(firstItemFocus) else Modifier,
@@ -398,7 +460,6 @@ fun AppActionDialog(
     onUninstall: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
-    // Guarda contra KeyUp residual al soltar el botón tras la pulsación larga que abrió el diálogo.
     val openedAt = remember { SystemClock.uptimeMillis() }
     fun safeAction(name: String, block: () -> Unit) {
         val elapsed = SystemClock.uptimeMillis() - openedAt

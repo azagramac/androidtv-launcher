@@ -3,7 +3,6 @@ package dev.azagra.tvlauncher.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -23,17 +22,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -43,13 +40,14 @@ import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.TvLauncherUiState
 import dev.azagra.tvlauncher.TvLauncherViewModel
+import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.TvAppInfo
-import dev.azagra.tvlauncher.data.TvPreviewState
+import dev.azagra.tvlauncher.ui.components.AmbientWallpaperLayer
 import dev.azagra.tvlauncher.ui.components.AppActionDialog
 import dev.azagra.tvlauncher.ui.components.AppDock
 import dev.azagra.tvlauncher.ui.components.AppGrid
-import dev.azagra.tvlauncher.ui.components.PreviewHero
+import dev.azagra.tvlauncher.ui.components.ContextualContentRow
 import dev.azagra.tvlauncher.ui.components.SettingsDrawer
 import dev.azagra.tvlauncher.ui.components.TopBar
 import dev.azagra.tvlauncher.ui.theme.TvColors
@@ -60,18 +58,24 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val dockFocus = remember { FocusRequester() }
+    val carouselFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
 
-    // Color ambiental: el State se lee solo en drawBehind (invalidación de dibujo, cero recomposición por frame).
-    val ambientGlow = animateColorAsState(
-        targetValue = Color(state.accentColor),
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "ambientAccent",
-    )
+    // Caché O(1) de colores dominantes por packageName para respuesta instantánea (0 ms) del aura en el dock.
+    val appColorCache = remember { mutableStateMapOf<String, Color>() }
+    LaunchedEffect(state.apps) {
+        state.apps.forEach { app ->
+            if (app.packageName !in appColorCache) {
+                appColorCache[app.packageName] = Color(app.accentColor)
+            }
+        }
+    }
+
+    val currentAccent = Color(state.accentColor)
     val accentTokens = remember(state.accentColor) {
-        dynamicAccentTokens(Color(state.accentColor))
+        dynamicAccentTokens(currentAccent)
     }
 
     val homeApps = remember(state.pinned, state.apps) {
@@ -79,10 +83,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         state.pinned + state.apps.filter { it.packageName !in pinnedPkgs }
     }
     val hasApps = homeApps.isNotEmpty()
-    val focusedAppIcon = remember(state.preview, state.apps) {
-        val pkg = (state.preview as? TvPreviewState.FallbackBanner)?.packageName
-        pkg?.let { p -> state.apps.firstOrNull { it.packageName == p }?.icon }
-    }
+    val hasRichCarousel = (state.preview as? AppHomePreviewState.RichContent)?.items?.isNotEmpty() == true
 
     // Foco inicial / al cambiar de pestaña o pulsar HOME.
     LaunchedEffect(state.tab, state.homeTick, hasApps) {
@@ -98,7 +99,6 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         TvDiagLog.focus("tabInitialFocus", "tab=${state.tab} homeTick=${state.homeTick} ok=${res.isSuccess}")
     }
 
-    // Mensajes puntuales (exportar/importar) como Toast del sistema.
     LaunchedEffect(state.message) {
         state.message?.let { m ->
             val text = if (m.arg != null) resources.getString(m.resId, m.arg) else resources.getString(m.resId)
@@ -107,7 +107,6 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         }
     }
 
-    // Como launcher, "Atrás" nunca cierra la actividad: sale de modo mover, vuelve a Inicio o reinicia foco al dock.
     BackHandler {
         TvDiagLog.nav("backPressed", "tab=${state.tab} moving=${state.movingPackage}")
         when {
@@ -117,21 +116,15 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TvColors.Background)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(ambientGlow.value.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(size.width * 0.78f, size.height * 0.08f),
-                        radius = size.width * 0.78f,
-                    ),
-                )
-            },
-    ) {
-        // Contenido principal; con el panel de ajustes abierto no captura foco D-Pad.
+    Box(Modifier.fillMaxSize()) {
+        // CAPA 1: Fondo ambiental dinámico a pantalla completa (backdrop / collage Jellyfin / marca).
+        AmbientWallpaperLayer(
+            preview = state.preview,
+            focusedBackdropUrl = state.focusedPreviewBackdrop,
+            accentColor = currentAccent,
+        )
+
+        // CAPA 2 + CAPA 3: Cabecera superior, carrusel contextual (sin botón "Abrir aplicación") y dock inferior.
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -163,6 +156,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                             AppGrid(
                                 apps = state.apps,
                                 style = state.settings.iconStyle,
+                                colorCache = appColorCache,
                                 firstItemFocus = gridFocus,
                                 onFocused = viewModel::onAppFocused,
                                 onClick = viewModel::launchApp,
@@ -172,25 +166,27 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
+                            Spacer(Modifier.weight(1f))
                             if (state.settings.showContentPreview) {
-                                PreviewHero(
+                                ContextualContentRow(
                                     state = state.preview,
-                                    accent = accentTokens,
-                                    focusedAppIcon = focusedAppIcon,
+                                    accentColor = accentTokens.buttonContainer,
+                                    carouselFocus = carouselFocus,
                                     downFocus = dockFocus,
+                                    onItemFocused = viewModel::onPreviewItemFocused,
                                     onItemClick = viewModel::launchPreview,
-                                    onOpenApp = { pkg -> state.apps.firstOrNull { it.packageName == pkg }?.let(viewModel::launchApp) },
+                                    modifier = Modifier.padding(bottom = 8.dp),
                                 )
                             }
-                            Spacer(Modifier.weight(1f))
                             if (hasApps) {
                                 AppDock(
                                     apps = homeApps,
                                     style = state.settings.iconStyle,
+                                    colorCache = appColorCache,
                                     firstItemFocus = dockFocus,
+                                    upFocus = if (state.settings.showContentPreview && hasRichCarousel) carouselFocus else null,
                                     homeTick = state.homeTick,
                                     movingPackage = state.movingPackage,
-                                    accentColor = accentTokens.buttonContainer,
                                     onAccentColor = accentTokens.onButtonContainer,
                                     onFocused = viewModel::onAppFocused,
                                     onClick = viewModel::launchApp,
@@ -210,8 +206,8 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                 Text(
                                     text = bottomHint,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (state.movingPackage != null) accentTokens.buttonContainer else TvColors.OnSurfaceVariant,
-                                    modifier = Modifier.padding(start = 44.dp, bottom = 14.dp),
+                                    color = if (state.movingPackage != null) accentTokens.buttonContainer else Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(start = 48.dp, bottom = 14.dp),
                                 )
                             } else {
                                 Spacer(Modifier.padding(bottom = 14.dp))

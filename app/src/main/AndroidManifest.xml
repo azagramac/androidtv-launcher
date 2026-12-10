@@ -28,6 +28,8 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <provider android:authorities="android.media.tv" />
+        <provider android:authorities="org.jellyfin.androidtv.content" />
+        <provider android:authorities="org.jellyfin.androidtv.integration.provider.ImageProvider" />
     </queries>
 
     <application

@@ -9,9 +9,6 @@
     <string name="action_unpin">Unpin</string>
     <string name="action_app_info">App info</string>
     <string name="action_uninstall">Uninstall</string>
-    <string name="preview_continue_watching">Continue watching</string>
-    <string name="preview_latest">Latest additions</string>
-    <string name="preview_open_app">Open app</string>
     <string name="apps_empty">No apps found</string>
     <string name="favorites_empty">Pin your favourite apps from the Apps tab</string>
     <string name="settings_title">Quick settings</string>
@@ -41,4 +38,8 @@
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_export_short">Export</string>
     <string name="settings_import_short">Import</string>
+    <string name="section_jellyfin_title">Recently added in %1$s</string>
+    <string name="section_jellyfin_subtitle">Movies and shows on your local server</string>
+    <string name="section_app_title">New on %1$s</string>
+    <string name="section_app_subtitle">Latest releases and popular picks</string>
 </resources>
