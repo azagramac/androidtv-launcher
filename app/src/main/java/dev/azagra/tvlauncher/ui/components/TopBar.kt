@@ -3,6 +3,8 @@ package dev.azagra.tvlauncher.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -15,11 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.NetworkWifi1Bar
 import androidx.compose.material.icons.rounded.NetworkWifi2Bar
 import androidx.compose.material.icons.rounded.NetworkWifi3Bar
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.SignalWifi0Bar
 import androidx.compose.material.icons.rounded.SignalWifi4Bar
 import androidx.compose.material.icons.rounded.SignalWifiOff
@@ -45,47 +47,65 @@ import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.NetworkState
+import dev.azagra.tvlauncher.ui.theme.DynamicAccentTokens
 import dev.azagra.tvlauncher.ui.theme.TvColors
 
 /**
- * Barra superior limpia: píldoras de navegación a la izquierda; a la derecha SOLO red + hora.
+ * Barra superior compacta calibrada para 960x540 dp: píldoras de navegación a la izquierda,
+ * cápsula de estado (red + hora) a la derecha.
  */
 @Composable
 fun TopBar(
     tab: NavTab,
     network: NetworkState,
     clock: ClockState,
+    accent: DynamicAccentTokens,
     onTab: (NavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 48.dp, vertical = 24.dp),
+            .padding(horizontal = 44.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NavPill(Icons.Rounded.Home, stringResource(R.string.nav_home), tab == NavTab.HOME) { onTab(NavTab.HOME) }
-            NavPill(Icons.Rounded.Apps, stringResource(R.string.nav_apps), tab == NavTab.APPS) { onTab(NavTab.APPS) }
-            NavPill(Icons.Rounded.Settings, stringResource(R.string.nav_settings), tab == NavTab.SETTINGS) { onTab(NavTab.SETTINGS) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NavPill(Icons.Rounded.Home, stringResource(R.string.nav_home), tab == NavTab.HOME, accent) { onTab(NavTab.HOME) }
+            NavPill(Icons.Rounded.Apps, stringResource(R.string.nav_apps), tab == NavTab.APPS, accent) { onTab(NavTab.APPS) }
+            NavPill(Icons.Rounded.Settings, stringResource(R.string.nav_settings), tab == NavTab.SETTINGS, accent) { onTab(NavTab.SETTINGS) }
         }
         Spacer(Modifier.weight(1f))
-        NetworkIndicator(network)
-        Spacer(Modifier.width(20.dp))
-        Text(
-            text = clock.formattedTime,
-            style = MaterialTheme.typography.titleLarge,
-            color = TvColors.OnSurface,
-        )
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(TvColors.Surface1.copy(alpha = 0.72f))
+                .border(1.dp, TvColors.SubtleBorder, CircleShape)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NetworkIndicator(network)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = clock.formattedTime,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                color = TvColors.OnSurface,
+            )
+        }
     }
 }
 
 @Composable
-private fun NavPill(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun NavPill(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    accent: DynamicAccentTokens,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     // Spring expresivo; el estado (State) se lee solo en graphicsLayer/drawBehind => sin recomposiciones por frame.
     val scale = animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
+        targetValue = if (focused) 1.06f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "pillScale",
     )
@@ -94,8 +114,12 @@ private fun NavPill(icon: ImageVector, label: String, selected: Boolean, onClick
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "pillFill",
     )
-    val idle = if (selected) TvColors.Surface3 else Color.Transparent
-    val contentColor = if (focused) TvColors.Background else if (selected) TvColors.OnSurface else TvColors.OnSurfaceVariant
+    val idle = if (selected) accent.buttonContainer.copy(alpha = 0.22f) else Color.Transparent
+    val contentColor = when {
+        focused -> TvColors.Background
+        selected -> TvColors.OnSurface
+        else -> TvColors.OnSurfaceVariant
+    }
     Row(
         modifier = Modifier
             .graphicsLayer {
@@ -109,19 +133,25 @@ private fun NavPill(icon: ImageVector, label: String, selected: Boolean, onClick
             }
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
-        Text(label, style = MaterialTheme.typography.titleMedium, color = contentColor)
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
 private fun NetworkIndicator(network: NetworkState) {
     val (icon, desc) = when (network) {
-        NetworkState.Ethernet -> Icons.Rounded.SettingsEthernet to stringResource(R.string.network_ethernet)
+        NetworkState.Ethernet -> Icons.Rounded.Lan to stringResource(R.string.network_ethernet)
         NetworkState.Disconnected -> Icons.Rounded.SignalWifiOff to stringResource(R.string.network_disconnected)
         is NetworkState.Wifi -> when (network.level) {
             0 -> Icons.Rounded.SignalWifi0Bar
@@ -131,5 +161,5 @@ private fun NetworkIndicator(network: NetworkState) {
             else -> Icons.Rounded.SignalWifi4Bar
         } to stringResource(R.string.network_wifi)
     }
-    Icon(icon, contentDescription = desc, tint = TvColors.OnSurface, modifier = Modifier.size(28.dp))
+    Icon(icon, contentDescription = desc, tint = TvColors.OnSurfaceVariant, modifier = Modifier.size(18.dp))
 }

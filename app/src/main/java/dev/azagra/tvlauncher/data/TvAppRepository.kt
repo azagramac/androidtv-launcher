@@ -46,7 +46,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     val apps: StateFlow<List<TvAppInfo>> = _apps
 
     private val iconCache = LruCache<String, ImageBitmap>(160)
-    private val bannerCache = LruCache<String, ImageBitmap>(24)
+    private val bannerCache = LruCache<String, ImageBitmap>(160)
     private val accentCache = LruCache<String, Int>(160)
     private val noBanner = HashSet<String>()
 
@@ -131,6 +131,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
                     label = ri.loadLabel(pm).toString(),
                     isTvApp = key in tvKeys,
                     icon = loadIcon(ri, key),
+                    banner = loadBannerSync(ri, ai.packageName),
                 )
             }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -164,6 +165,26 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         color
     }
 
+    private fun loadBannerSync(ri: ResolveInfo, packageName: String): ImageBitmap? {
+        bannerCache.get(packageName)?.let { return it }
+        if (synchronized(noBanner) { packageName in noBanner }) return null
+        val drawable = runCatching { ri.activityInfo.loadBanner(pm) }.getOrNull()
+            ?: runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+        val bmp = drawable?.let { d ->
+            runCatching { d.toBitmap(BANNER_W, BANNER_H) }.getOrNull()
+        }
+        return if (bmp == null) {
+            synchronized(noBanner) { noBanner.add(packageName) }
+            null
+        } else {
+            val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            val out = (hw ?: bmp).asImageBitmap()
+            if (hw != null) bmp.recycle()
+            bannerCache.put(packageName, out)
+            out
+        }
+    }
+
     /** Banner Leanback oficial de la app, o null si no declara ninguno. */
     suspend fun banner(packageName: String): ImageBitmap? = withContext(Dispatchers.IO) {
         bannerCache.get(packageName)?.let { return@withContext it }
@@ -176,7 +197,9 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             synchronized(noBanner) { noBanner.add(packageName) }
             null
         } else {
-            val out = (runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bmp).asImageBitmap()
+            val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            val out = (hw ?: bmp).asImageBitmap()
+            if (hw != null) bmp.recycle()
             bannerCache.put(packageName, out)
             out
         }
@@ -209,8 +232,8 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val ICON_PX = 160
-        const val BANNER_W = 320
-        const val BANNER_H = 180
+        const val BANNER_W = 480
+        const val BANNER_H = 270
         const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
     }
 }

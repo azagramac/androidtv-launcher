@@ -3,7 +3,9 @@ package dev.azagra.tvlauncher.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -54,9 +60,13 @@ import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.theme.TvColors
 
-private val CARD_SIZE = 132.dp
+private val CARD_WIDTH = 156.dp
+private val CARD_HEIGHT = 88.dp
 
-/** Contenedor uniforme de icono. Escala/borde de foco vía graphicsLayer interno de tv Surface (sin recomponer). */
+/**
+ * Tarjeta 16:9 de aplicación: usa el banner oficial Leanback a sangre (sin doble caja),
+ * o cae limpiamente a un fondo tonal con el icono redondeado centrado.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AppCard(
@@ -68,13 +78,21 @@ fun AppCard(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(style.cornerDp.dp)
-    Column(modifier = Modifier.width(CARD_SIZE), horizontalAlignment = Alignment.CenterHorizontally) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.width(CARD_WIDTH),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Surface(
             onClick = { onClick(app) },
             onLongClick = { onMenu(app) },
             modifier = modifier
-                .size(CARD_SIZE)
-                .onFocusChanged { if (it.isFocused) onFocused(app) }
+                .size(width = CARD_WIDTH, height = CARD_HEIGHT)
+                .onFocusChanged {
+                    isFocused = it.isFocused
+                    if (it.isFocused) onFocused(app)
+                }
                 .onKeyEvent { e ->
                     if (e.type == KeyEventType.KeyUp && e.key == Key.Menu) {
                         onMenu(app)
@@ -88,28 +106,52 @@ fun AppCard(
                 containerColor = TvColors.Surface2,
                 focusedContainerColor = TvColors.Surface3,
             ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
             border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, TvColors.FocusBorder), shape = shape),
+                border = Border(BorderStroke(1.dp, TvColors.SubtleBorder), shape = shape),
+                focusedBorder = Border(BorderStroke(2.5.dp, TvColors.FocusBorder), shape = shape),
             ),
         ) {
-            val icon = app.icon
-            if (icon != null) {
+            val banner = app.banner
+            if (banner != null) {
                 Image(
-                    bitmap = icon,
+                    bitmap = banner,
                     contentDescription = app.label,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(TvColors.Surface3, TvColors.Surface1),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val icon = app.icon
+                    if (icon != null) {
+                        Image(
+                            bitmap = icon,
+                            contentDescription = app.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(14.dp)),
+                        )
+                    }
+                }
             }
         }
         Text(
             text = app.label,
             style = MaterialTheme.typography.labelLarge,
-            color = TvColors.OnSurfaceVariant,
+            color = if (isFocused) TvColors.OnSurface else TvColors.OnSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 10.dp),
+            modifier = Modifier.padding(top = 8.dp),
         )
     }
 }
@@ -126,8 +168,8 @@ fun AppDock(
 ) {
     LazyRow(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
             AppCard(
@@ -153,11 +195,11 @@ fun AppGrid(
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(CARD_SIZE + 24.dp),
+        columns = GridCells.Adaptive(CARD_WIDTH),
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         items(apps, key = { it.key }) { app ->
             AppCard(
@@ -184,13 +226,15 @@ fun AppActionDialog(
     onUninstall: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    val shape = RoundedCornerShape(28.dp)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .width(380.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .width(360.dp)
+                .clip(shape)
                 .background(TvColors.Surface1)
-                .padding(24.dp),
+                .border(1.dp, TvColors.SubtleBorder, shape)
+                .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -199,7 +243,7 @@ fun AppActionDialog(
                 color = TvColors.OnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
             )
             ActionRow(Icons.Rounded.PlayArrow, stringResource(R.string.action_open), { onDismiss(); onOpen() }, Modifier.focusRequester(first))
             ActionRow(

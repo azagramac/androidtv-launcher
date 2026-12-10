@@ -1,88 +1,103 @@
-# Android TV Launcher (Nokia Streaming Box 8010 · Android TV 14)
+<div align="center">
+  <h1>📺 Android TV Launcher</h1>
 
-Launcher para Android TV en Jetpack Compose + Material 3 Expressive, calibrado para Amlogic S905X4-K / Mali-G31 MP2 (4K@60 Hz). Distribución por *sideload* / ADB.
+  <p align="center">
+    <a href="https://github.com/azagramac/androidtv-launcher/releases/latest">
+      <img src="https://img.shields.io/github/v/release/azagramac/androidtv-launcher?sort=semver&style=for-the-badge&logo=github&label=Release&color=3B82F6" alt="Latest GitHub Release" />
+    </a>
+    <a href="https://github.com/azagramac/androidtv-launcher/actions/workflows/release.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/azagramac/androidtv-launcher/release.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=Release%20CI" alt="Release CI Status" />
+    </a>
+    <a href="https://github.com/azagramac/androidtv-launcher/releases">
+      <img src="https://img.shields.io/github/downloads/azagramac/androidtv-launcher/total?style=for-the-badge&logo=android&logoColor=white&label=Downloads&color=2E7D32" alt="GitHub Downloads" />
+    </a>
+    <img src="https://img.shields.io/badge/Android%20TV-14%2B%20(API%2034%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android TV 14+ (API 34+)" />
+    <img src="https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20armeabi--v7a-0091BD?style=for-the-badge&logo=arm&logoColor=white" alt="ABI arm64-v8a & armeabi-v7a" />
+    <img src="https://img.shields.io/badge/Kotlin-100%25-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 100%" />
+    <img src="https://img.shields.io/badge/UI-Material%203%20Expressive-6750A4?style=for-the-badge" alt="Material 3 Expressive" />
+  </p>
 
-- `applicationId`: `dev.azagra.tvlauncher` · `minSdk 34` · `targetSdk 34` · `compileSdk 37.1`
-- Kotlin 2.4.21, AGP 9.5.0, Gradle 9.8.2, Compose BOM 2026.11.01, M3 1.5.0, TV Material 1.1.0, Coil 3.7.0
-- Informe de reutilización: [AUDIT_REPORT.md](AUDIT_REPORT.md)
+  <p align="center">
+    <a href="https://www.paypal.com/paypalme/AzagraMac">
+      <img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" />
+    </a>
+  </p>
 
-## Arquitectura
+  <p align="center">
+    A fast, ad-free, minimalist <b>Android TV 14+</b> home screen built with <b>Jetpack Compose</b>, <b>Material 3 Expressive</b>, and <b>Compose for TV</b>.<br>
+    Designed for fluid 4K@60 Hz living-room navigation with ambient app-driven colors, live content previews, and zero bloat.<br>
+    Maintained by <a href="https://github.com/azagramac"><b>@azagramac</b></a>.
+  </p>
+</div>
 
-```
-TvLauncherApp (DI manual + ImageLoader Coil 3)
- └─ TvLauncherContainer
-     ├─ TvAppRepository        PackageManager (IO) + receiver ACTION_PACKAGE_* + LruCache iconos/banner/color
-     ├─ TvPreviewRepository    ContentResolver (IO, LIMIT 10) sobre TvContractCompat + ContentObserver
-     ├─ NetworkStatusRepository NetworkCallback por defecto (Ethernet / Wi-Fi RSSI)
-     ├─ SystemClockRepository  BroadcastReceiver TIME_TICK/TIME_CHANGED/TIMEZONE_CHANGED
-     └─ TvSettingsStore        DataStore Preferences
-TvLauncherViewModel → StateFlow<TvLauncherUiState> (@Immutable) → TvLauncherRoot (Compose TV)
-```
+---
 
-Sin `while(true)`, sin `delay()` de vigilancia, sin blur. Todo es dirigido por eventos.
+## ✨ Features
 
-## Compilar
+### 🎨 Material 3 Expressive
+- **True OLED Dark Aesthetic:** Deep `#07080B` canvas with Material 3 tonal surface elevation—zero clutter, zero sponsored banners, and crisp readability from the couch.
+- **Dynamic Ambient Glow:** Automatically extracts the dominant color of the focused app (`Palette`) and smoothly animates a subtle radial ambient glow behind the home screen.
+- **Expressive Motion Physics:** Uses Material 3 `MotionScheme.expressive()` with bouncy spring navigation pills, smooth focus scaling, and a fluid slide-in Settings drawer.
+- **Customizable Icon Styles:** Switch between **Rounded**, **Squircle**, and **Classic** uniform app containers to keep every icon clean and balanced.
+- **Multi-Language Support:** Built-in localization for **8 languages** — English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, and Japanese.
 
-Requiere JDK 17+ y Android SDK con `platforms;android-35` (`ANDROID_HOME` o `local.properties` con `sdk.dir`).
+### 📺 Smart Home, Content Previews & D-Pad Ergonomics
+- **Live Content Previews ("Continue Watching" & Latest):** Displays real Watch Next and channel programs from the focused app via `TvContractCompat`, with playback progress bars and instant deep-linking—or gracefully falls back to the app's Leanback banner with a direct *Open* button.
+- **Clean Top Bar:** Minimalist navigation pills (**Home**, **Apps**, **Settings**) on the left; live **Ethernet / Wi-Fi signal strength** and **System Clock** on the right.
+- **Pinned Favorites & Full App Grid:** Pin, unpin, and reorder your favorite apps on the Home dock, browse every installed TV app in an adaptive grid, and optionally reveal sideloaded mobile (non-TV) apps.
+- **Quick Settings Drawer & Backup:** Direct shortcuts to real Android TV system settings (System, Display, Wi-Fi, All Apps), customization toggles, and one-click JSON backup/restore of your layout (`tv_launcher_backup.json`).
 
-```bash
-./gradlew testDebugUnitTest
-./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
-```
+### ⚡ Engineered for Smooth 4K@60 Hz TV Performance
+- **100% Event-Driven:** Zero background polling loops (`while(true)` / `delay()`). Apps, previews, clock, and network state update reactively via Android system callbacks and `ContentObserver`.
+- **Zero-Jank Animations on Modest TV GPUs:** Calibrated for Amlogic / Mali-G31 class streaming boxes (such as the Nokia Streaming Box 8010)—focus and ambient transitions run in `graphicsLayer`/`drawBehind` with zero per-frame recompositions, no heavy real-time blur, debounced focus updates, and `RGB_565` poster decoding for half the RAM footprint.
+- **R8 & ART Baseline Profile:** Ships minified and resource-shrunk with an embedded ART Baseline Profile (`androidx.profileinstaller`) for instant cold starts.
 
-Firma: sin `keystore.properties` el release se firma con la clave *debug* (válido para sideload). Para clave propia crea `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; está en `.gitignore`).
+### 🔒 100% Offline, Ad-Free & Private
+- **No Ads, No Recommendations, No Telemetry:** Takes back your TV home screen from promoted content carousels and tracking SDKs.
+- **Zero Account Required:** Works completely offline out of the box—no cloud sync, no login, and no background data usage.
 
-R8 (`isMinifyEnabled`, `isShrinkResources`) y el Baseline Profile (`app/src/main/baseline-prof.txt` + `profileinstaller`) se aplican en release. Para compilar AOT en el dispositivo tras instalar: `adb shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher`.
+---
 
-## Idiomas
+## 📋 Compatibility & Requirements
 
-`values/` (inglés, por defecto), `values-es/` y `values-es-rES/` (castellano de España), `values-fr`, `values-de`, `values-pt`, `values-it`, `values-zh`, `values-ja`. No existe ninguna variante de español latino.
+| Requirement | Supported Specification |
+|---|---|
+| **Android TV Version** | **Android TV 14+** (`minSdk = 34`, `targetSdk = 34`, `compileSdk = 37.1`) |
+| **CPU Architecture (ABI)** | **`arm64-v8a`** & **`armeabi-v7a`** |
+| **Target Hardware** | Android TV / Google TV boxes & TVs (tuned for 4K@60 Hz devices like Nokia Streaming Box 8010) |
+| **Input** | Standard TV D-Pad remote (`OK`, `Menu`, `Long-Press OK`, `Back`, `Home`) |
 
-## Guía de despliegue ADB (Nokia Streaming Box 8010 · Android 14)
+---
 
-1. En la TV Box: *Ajustes → Preferencias del dispositivo → Acerca de* → pulsar 7 veces en *Compilación* → *Opciones de desarrollador* → activar **Depuración USB/de red**.
-2. Conectar y verificar:
-   ```bash
-   adb connect <IP_DE_LA_NOKIA>:5555
-   adb devices
-   ```
-3. Instalar el APK:
-   ```bash
-   adb install -r app/build/outputs/apk/release/app-release.apk
-   ```
-4. Conceder permisos de lectura de canales TV:
-   ```bash
-   adb shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
-   adb shell pm grant dev.azagra.tvlauncher com.android.providers.tv.permission.READ_EPG_DATA
-   ```
-5. Anotar el launcher actual (para poder revertir):
-   ```bash
-   adb shell cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME
-   ```
-   (Normalmente `com.google.android.tvlauncher/.MainActivity` o `com.google.android.apps.tv.launcherx/...`.)
-6. Activar como launcher predeterminado:
-   ```bash
-   adb shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
-   adb shell input keyevent KEYCODE_HOME
-   ```
-   Si el sistema sigue abriendo el launcher original al pulsar Inicio, desactívalo para el usuario 0 (sustituye por el paquete del paso 5):
-   ```bash
-   adb shell pm disable-user --user 0 com.google.android.tvlauncher
-   ```
-7. **Revertir al launcher original**:
-   ```bash
-   adb shell pm enable com.google.android.tvlauncher
-   adb shell cmd package set-home-activity com.google.android.tvlauncher/.MainActivity
-   adb uninstall dev.azagra.tvlauncher      # opcional
-   adb shell input keyevent KEYCODE_HOME
-   ```
-   (Google TV: `com.google.android.apps.tv.launcherx` y su actividad de Home del paso 5.)
+## 📥 Download & Installation
 
-### Nota sobre la vista previa de contenido
-Android solo entrega a un launcher de terceros los canales/programas de **otras** apps si el sistema concede el acceso a `TvProvider`. Según el firmware de la Nokia 8010 puede bastar con `READ_TV_LISTINGS` (paso 4) o puede estar restringido a apps de sistema. En ambos casos el launcher degrada a la tarjeta de **banner Leanback** de la app con botón *Abrir*, sin datos inventados.
+- **GitHub Releases (Signed APK + SHA-256):** Download the latest signed APK from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest) and install it via ADB or your preferred file manager.
+- **Set as Default Launcher / Revert:** See the full step-by-step ADB guide (replacing and restoring `com.google.android.tvlauncher`, granting TV preview permissions, and ART profile compilation) in [**`docs/DEPLOYMENT.md`**](docs/DEPLOYMENT.md).
 
-## Uso con mando
+---
 
-- **Menú** o pulsación larga de OK sobre una app: Abrir · Fijar/Desfijar · Mover · Información · Desinstalar.
-- **Atrás** vuelve a *Inicio*; **Inicio** con el launcher abierto también.
-- Ajustes: accesos reales a Ajustes, Pantalla, Wi-Fi y Todas las aplicaciones; estilo de contenedor, vista previa, apps que no son de TV y exportar/importar (`Android/data/dev.azagra.tvlauncher/files/Documents/tv_launcher_backup.json`).
+## 📚 Technical Documentation
+
+| Document | Contents |
+|---|---|
+| **[Architecture](docs/ARCHITECTURE.md)** | Layered architecture, manual DI (`TvLauncherContainer`), event-driven repositories, 4K@60 Hz Mali-G31 optimizations, locales, and backup schema |
+| **[ADB Deployment & Revert](docs/DEPLOYMENT.md)** | ADB installation, `TvProvider` permissions, replacing `com.google.android.tvlauncher`, ART `speed-profile` compilation, revert commands, and remote shortcuts |
+| **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1` setup, Gradle tasks, `keystore.properties`, and GitHub Actions release pipeline |
+
+---
+
+## 🎯 Problem It Solves & What Sets It Apart
+
+Modern Android TV and Google TV home screens have increasingly turned into ad billboards:
+
+- **Stock launchers prioritize promoted content over your apps** — burying the apps you actually open every day under sponsored rows and heavy background carousels.
+- **Many third-party launchers look dated or stutter at 4K** — sacrificing Material 3 polish or running unoptimized animations and real-time blurs that drop frames on modest TV GPUs.
+
+**Android TV Launcher** puts your apps and content front and center in a clean, Material 3 Expressive interface engineered specifically for smooth 4K@60 Hz TV hardware—with zero ads, zero trackers, and instant responsiveness.
+
+---
+
+## 🧭 Project Status & Maintainer
+
+- **Current Version:** `v1.0.0` — actively maintained (`master` for stable releases, `develop` for testing pre-releases).
+- **Maintainer:** [@azagramac](https://github.com/azagramac)

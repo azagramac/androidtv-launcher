@@ -18,6 +18,7 @@ data class TvAppInfo(
     val label: String,
     val isTvApp: Boolean,
     val icon: ImageBitmap?,
+    val banner: ImageBitmap? = null,
 ) {
     val key: String get() = "$packageName/$activityName"
 }
