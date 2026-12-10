@@ -236,13 +236,16 @@ fun AppDock(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val requesters = remember { HashMap<String, FocusRequester>() }
+    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
 
     // Al pulsar HOME (homeTick), vuelve al inicio del dock y garantiza foco en la primera tarjeta.
     LaunchedEffect(homeTick) {
         if (homeTick > 0 && apps.isNotEmpty() && movingPackage == null) {
             listState.scrollToItem(0)
             withFrameNanos { }
-            val res = runCatching { requesters[apps.first().key]?.requestFocus() ?: firstItemFocus.requestFocus() }
+            val firstKey = apps.first().key
+            lastFocusedKey = firstKey
+            val res = runCatching { requesters[firstKey]?.requestFocus() ?: firstItemFocus.requestFocus() }
             TvDiagLog.focus("dockHomeReset", "homeTick=$homeTick ok=${res.isSuccess}")
         }
     }
@@ -289,9 +292,10 @@ fun AppDock(
                 requesters.getOrPut(app.key) { FocusRequester() }
             }
             val isMoving = app.packageName == movingPackage
+            val attachDockFocus = if (lastFocusedKey != null) app.key == lastFocusedKey else index == 0
             val baseMod = Modifier
                 .focusRequester(itemRequester)
-                .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
                 .onPreviewKeyEvent { e ->
                     if (isMoving) {
                         when {
@@ -333,7 +337,10 @@ fun AppDock(
             AppCard(
                 app = app,
                 style = style,
-                onFocused = onFocused,
+                onFocused = {
+                    lastFocusedKey = it.key
+                    onFocused(it)
+                },
                 onClick = { if (isMoving) onStopMoving() else onClick(it) },
                 onMenu = { if (!isMoving) onMenu(it) },
                 modifier = baseMod,
@@ -366,7 +373,10 @@ fun AppGrid(
             AppCard(
                 app = app,
                 style = style,
-                onFocused = onFocused,
+                onFocused = {
+                    lastFocusedKey = it.key
+                    onFocused(it)
+                },
                 onClick = onClick,
                 onMenu = onMenu,
                 modifier = if (app === apps.first()) Modifier.focusRequester(firstItemFocus) else Modifier,
@@ -392,7 +402,7 @@ fun AppActionDialog(
     val openedAt = remember { SystemClock.uptimeMillis() }
     fun safeAction(name: String, block: () -> Unit) {
         val elapsed = SystemClock.uptimeMillis() - openedAt
-        if (elapsed > 350L) {
+        if (elapsed > 450L) {
             TvDiagLog.action("dialogAction", "action=$name pkg=${app.packageName}")
             block()
         } else {

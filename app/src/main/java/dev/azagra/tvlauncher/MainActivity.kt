@@ -1,5 +1,6 @@
 package dev.azagra.tvlauncher
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_MAIN) viewModel.goHome()
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val consumed = super.dispatchKeyEvent(event)
         TvDiagLog.key(event, consumed)

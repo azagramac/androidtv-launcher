@@ -107,12 +107,13 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         }
     }
 
-    // Como launcher, "Atrás" nunca cierra la actividad: sale de modo mover o vuelve a Inicio.
+    // Como launcher, "Atrás" nunca cierra la actividad: sale de modo mover, vuelve a Inicio o reinicia foco al dock.
     BackHandler {
         TvDiagLog.nav("backPressed", "tab=${state.tab} moving=${state.movingPackage}")
         when {
             state.movingPackage != null -> viewModel.stopMoving()
             state.tab != NavTab.HOME -> viewModel.selectTab(NavTab.HOME)
+            else -> viewModel.goHome()
         }
     }
 
@@ -141,7 +142,13 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                 network = state.network,
                 clock = state.clock,
                 accent = accentTokens,
-                onTab = viewModel::selectTab,
+                onTab = { target ->
+                    if (target == NavTab.HOME && state.tab == NavTab.HOME) {
+                        viewModel.goHome()
+                    } else {
+                        viewModel.selectTab(target)
+                    }
+                },
             )
             Box(Modifier.weight(1f).fillMaxSize()) {
                 AnimatedContent(
@@ -170,6 +177,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     state = state.preview,
                                     accent = accentTokens,
                                     focusedAppIcon = focusedAppIcon,
+                                    downFocus = dockFocus,
                                     onItemClick = viewModel::launchPreview,
                                     onOpenApp = { pkg -> state.apps.firstOrNull { it.packageName == pkg }?.let(viewModel::launchApp) },
                                 )

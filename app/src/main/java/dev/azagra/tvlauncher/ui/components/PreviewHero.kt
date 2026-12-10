@@ -38,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -70,6 +72,7 @@ fun PreviewHero(
     state: TvPreviewState,
     accent: DynamicAccentTokens,
     focusedAppIcon: ImageBitmap?,
+    downFocus: FocusRequester,
     onItemClick: (TvPreviewItem) -> Unit,
     onOpenApp: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -90,8 +93,8 @@ fun PreviewHero(
         ) { target ->
             when (target) {
                 TvPreviewState.Idle, TvPreviewState.Loading -> Box(Modifier.fillMaxSize())
-                is TvPreviewState.Content -> ContentRow(target, accent, onItemClick)
-                is TvPreviewState.FallbackBanner -> FallbackHeroCard(target, accent, focusedAppIcon, onOpenApp)
+                is TvPreviewState.Content -> ContentRow(target, accent, downFocus, onItemClick)
+                is TvPreviewState.FallbackBanner -> FallbackHeroCard(target, accent, focusedAppIcon, downFocus, onOpenApp)
             }
         }
     }
@@ -101,6 +104,7 @@ fun PreviewHero(
 private fun ContentRow(
     state: TvPreviewState.Content,
     accent: DynamicAccentTokens,
+    downFocus: FocusRequester,
     onItemClick: (TvPreviewItem) -> Unit,
 ) {
     val hasWatchNext = state.items.any { it.isWatchNext }
@@ -127,7 +131,7 @@ private fun ContentRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(state.items, key = { "${it.isWatchNext}-${it.id}" }) { item ->
-                PreviewCard(item, accent, onItemClick)
+                PreviewCard(item, accent, downFocus, onItemClick)
             }
         }
     }
@@ -138,6 +142,7 @@ private fun ContentRow(
 private fun PreviewCard(
     item: TvPreviewItem,
     accent: DynamicAccentTokens,
+    downFocus: FocusRequester,
     onClick: (TvPreviewItem) -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -153,7 +158,10 @@ private fun PreviewCard(
     }
     Surface(
         onClick = { onClick(item) },
-        modifier = Modifier.height(POSTER_HEIGHT).aspectRatio(16f / 9f),
+        modifier = Modifier
+            .height(POSTER_HEIGHT)
+            .aspectRatio(16f / 9f)
+            .focusProperties { down = downFocus },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(containerColor = TvColors.Surface2, focusedContainerColor = TvColors.Surface3),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
@@ -219,6 +227,7 @@ private fun FallbackHeroCard(
     state: TvPreviewState.FallbackBanner,
     accent: DynamicAccentTokens,
     focusedAppIcon: ImageBitmap?,
+    downFocus: FocusRequester,
     onOpenApp: (String) -> Unit,
 ) {
     val shape = RoundedCornerShape(26.dp)
@@ -294,7 +303,9 @@ private fun FallbackHeroCard(
             val pill = CircleShape
             Surface(
                 onClick = { onOpenApp(state.packageName) },
-                modifier = Modifier.wrapContentWidth(),
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .focusProperties { down = downFocus },
                 shape = ClickableSurfaceDefaults.shape(pill),
                 colors = ClickableSurfaceDefaults.colors(
                     containerColor = accent.buttonContainer,
