@@ -7,8 +7,6 @@
     <string name="action_open">Open</string>
     <string name="action_pin">Pin to home</string>
     <string name="action_unpin">Unpin</string>
-    <string name="action_move_left">Move left</string>
-    <string name="action_move_right">Move right</string>
     <string name="action_app_info">App info</string>
     <string name="action_uninstall">Uninstall</string>
     <string name="preview_continue_watching">Continue watching</string>
@@ -18,7 +16,6 @@
     <string name="favorites_empty">Pin your favourite apps from the Apps tab</string>
     <string name="settings_title">Quick settings</string>
     <string name="settings_system">System settings</string>
-    <string name="settings_display">Display</string>
     <string name="settings_wifi">Wi-Fi</string>
     <string name="settings_all_apps">Manage all apps</string>
     <string name="settings_icon_style">Icon container style</string>
@@ -27,8 +24,6 @@
     <string name="style_classic">Classic</string>
     <string name="settings_show_preview">Content preview</string>
     <string name="settings_show_non_tv">Show non-TV apps</string>
-    <string name="settings_export">Export settings</string>
-    <string name="settings_import">Import settings</string>
     <string name="settings_export_ok">Settings exported to %1$s</string>
     <string name="settings_export_error">Could not export settings</string>
     <string name="settings_import_ok">Settings imported</string>

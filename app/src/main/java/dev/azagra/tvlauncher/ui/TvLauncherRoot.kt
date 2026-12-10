@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.azagra.tvlauncher.R
@@ -56,6 +57,7 @@ import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
 @Composable
 fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val dockFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
@@ -96,7 +98,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     // Mensajes puntuales (exportar/importar) como Toast del sistema.
     LaunchedEffect(state.message) {
         state.message?.let { m ->
-            val text = if (m.arg != null) context.getString(m.resId, m.arg) else context.getString(m.resId)
+            val text = if (m.arg != null) resources.getString(m.resId, m.arg) else resources.getString(m.resId)
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
             viewModel.clearMessage()
         }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
 import android.database.Cursor
+import android.media.tv.TvContract
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -141,9 +142,9 @@ class TvPreviewRepository(context: Context) {
 
     private fun Cursor.toPreviewItem(pkg: String, isWatchNext: Boolean): TvPreviewItem {
         val id = longOrDefault(BaseColumns._ID, 0L)
-        val title = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_TITLE).orEmpty()
-        val subtitle = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_SHORT_DESCRIPTION)
-        val poster = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI)
+        val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
+        val subtitle = stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION)
+        val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI)
         val intentUri = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI)
         val pos = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, 0)
         val dur = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS, 0)
@@ -200,9 +201,9 @@ class TvPreviewRepository(context: Context) {
 
         val WATCH_NEXT_PROJECTION = arrayOf(
             BaseColumns._ID,
-            TvContractCompat.WatchNextPrograms.COLUMN_TITLE,
-            TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
-            TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_TITLE,
+            TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
+            TvContract.Programs.COLUMN_POSTER_ART_URI,
             TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI,
             TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
             TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS,
@@ -210,9 +211,9 @@ class TvPreviewRepository(context: Context) {
 
         val PREVIEW_PROJECTION = arrayOf(
             BaseColumns._ID,
-            TvContractCompat.PreviewPrograms.COLUMN_TITLE,
-            TvContractCompat.PreviewPrograms.COLUMN_SHORT_DESCRIPTION,
-            TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_TITLE,
+            TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
+            TvContract.Programs.COLUMN_POSTER_ART_URI,
             TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI,
             TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
             TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS,

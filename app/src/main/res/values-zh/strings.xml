@@ -7,8 +7,6 @@
     <string name="action_open">打开</string>
     <string name="action_pin">固定到主页</string>
     <string name="action_unpin">取消固定</string>
-    <string name="action_move_left">向左移动</string>
-    <string name="action_move_right">向右移动</string>
     <string name="action_app_info">应用信息</string>
     <string name="action_uninstall">卸载</string>
     <string name="preview_continue_watching">继续观看</string>
@@ -18,7 +16,6 @@
     <string name="favorites_empty">请在“应用”标签页中固定您喜爱的应用</string>
     <string name="settings_title">快捷设置</string>
     <string name="settings_system">系统设置</string>
-    <string name="settings_display">显示</string>
     <string name="settings_wifi">WLAN</string>
     <string name="settings_all_apps">管理所有应用</string>
     <string name="settings_icon_style">图标容器样式</string>
@@ -27,8 +24,6 @@
     <string name="style_classic">经典</string>
     <string name="settings_show_preview">内容预览</string>
     <string name="settings_show_non_tv">显示非电视应用</string>
-    <string name="settings_export">导出设置</string>
-    <string name="settings_import">导入设置</string>
     <string name="settings_export_ok">设置已导出到 %1$s</string>
     <string name="settings_export_error">无法导出设置</string>
     <string name="settings_import_ok">设置已导入</string>

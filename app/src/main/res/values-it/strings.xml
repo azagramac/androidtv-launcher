@@ -7,8 +7,6 @@
     <string name="action_open">Apri</string>
     <string name="action_pin">Fissa nella home</string>
     <string name="action_unpin">Rimuovi dalla home</string>
-    <string name="action_move_left">Sposta a sinistra</string>
-    <string name="action_move_right">Sposta a destra</string>
     <string name="action_app_info">Info app</string>
     <string name="action_uninstall">Disinstalla</string>
     <string name="preview_continue_watching">Continua a guardare</string>
@@ -18,7 +16,6 @@
     <string name="favorites_empty">Fissa le tue app preferite dalla scheda App</string>
     <string name="settings_title">Impostazioni rapide</string>
     <string name="settings_system">Impostazioni di sistema</string>
-    <string name="settings_display">Schermo</string>
     <string name="settings_wifi">Wi-Fi</string>
     <string name="settings_all_apps">Gestisci tutte le app</string>
     <string name="settings_icon_style">Stile del contenitore delle icone</string>
@@ -27,8 +24,6 @@
     <string name="style_classic">Classico</string>
     <string name="settings_show_preview">Anteprima dei contenuti</string>
     <string name="settings_show_non_tv">Mostra app non TV</string>
-    <string name="settings_export">Esporta impostazioni</string>
-    <string name="settings_import">Importa impostazioni</string>
     <string name="settings_export_ok">Impostazioni esportate in %1$s</string>
     <string name="settings_export_error">Impossibile esportare le impostazioni</string>
     <string name="settings_import_ok">Impostazioni importate</string>

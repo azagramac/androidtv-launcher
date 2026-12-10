@@ -7,8 +7,6 @@
     <string name="action_open">Abrir</string>
     <string name="action_pin">Fixar no início</string>
     <string name="action_unpin">Desafixar</string>
-    <string name="action_move_left">Mover para a esquerda</string>
-    <string name="action_move_right">Mover para a direita</string>
     <string name="action_app_info">Informações da aplicação</string>
     <string name="action_uninstall">Desinstalar</string>
     <string name="preview_continue_watching">Continuar a ver</string>
@@ -18,7 +16,6 @@
     <string name="favorites_empty">Fixe as suas aplicações favoritas no separador Aplicações</string>
     <string name="settings_title">Definições rápidas</string>
     <string name="settings_system">Definições do sistema</string>
-    <string name="settings_display">Ecrã</string>
     <string name="settings_wifi">Wi-Fi</string>
     <string name="settings_all_apps">Gerir todas as aplicações</string>
     <string name="settings_icon_style">Estilo do contentor de ícones</string>
@@ -27,8 +24,6 @@
     <string name="style_classic">Clássico</string>
     <string name="settings_show_preview">Pré-visualização de conteúdo</string>
     <string name="settings_show_non_tv">Mostrar aplicações que não são de TV</string>
-    <string name="settings_export">Exportar definições</string>
-    <string name="settings_import">Importar definições</string>
     <string name="settings_export_ok">Definições exportadas para %1$s</string>
     <string name="settings_export_error">Não foi possível exportar as definições</string>
     <string name="settings_import_ok">Definições importadas</string>
