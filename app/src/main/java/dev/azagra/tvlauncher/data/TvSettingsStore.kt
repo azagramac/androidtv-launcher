@@ -45,14 +45,19 @@ class TvSettingsStore(context: Context) {
         p[Keys.pinned] = next.joinToString(SEP)
     }
 
-    /** delta = -1 mueve a la izquierda, +1 a la derecha. */
-    suspend fun movePinned(pkg: String, delta: Int) = store.edit { p ->
-        val cur = (p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()).toMutableList()
-        val i = cur.indexOf(pkg)
+    /** delta = -1 mueve a la izquierda, +1 a la derecha. Si aún no hay orden guardado, parte del orden visible actual. */
+    suspend fun moveInOrder(pkg: String, delta: Int, visibleOrder: List<String>) = store.edit { p ->
+        val existing = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() }.orEmpty()
+        val base = if (existing.isEmpty() || pkg !in existing) {
+            (existing + visibleOrder.filter { it !in existing }).toMutableList()
+        } else {
+            existing.toMutableList()
+        }
+        val i = base.indexOf(pkg)
         val j = i + delta
-        if (i >= 0 && j in cur.indices) {
-            cur[i] = cur[j].also { cur[j] = cur[i] }
-            p[Keys.pinned] = cur.joinToString(SEP)
+        if (i >= 0 && j in base.indices) {
+            base[i] = base[j].also { base[j] = base[i] }
+            p[Keys.pinned] = base.joinToString(SEP)
         }
     }
 

@@ -228,43 +228,34 @@ private fun FallbackHeroCard(
             .fillMaxSize()
             .padding(horizontal = 44.dp, vertical = 8.dp)
             .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    0.0f to baseColor,
-                    0.55f to TvColors.Surface1,
-                    1.0f to TvColors.Surface1,
-                ),
-            )
+            .background(baseColor)
             .border(1.dp, TvColors.SubtleBorder, shape),
     ) {
-        // Arte a la derecha integrado con degradado suave hacia el lado izquierdo (estilo cine / M3 Expressive).
+        // Arte a la derecha integrado con un único degradado continuo a todo el ancho (sin corte vertical).
         val banner = state.banner
         if (banner != null) {
-            Box(
+            Image(
+                bitmap = banner,
+                contentDescription = state.appLabel,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .fillMaxWidth(0.62f),
-            ) {
-                Image(
-                    bitmap = banner,
-                    contentDescription = state.appLabel,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to baseColor,
-                                0.28f to baseColor.copy(alpha = 0.72f),
-                                0.65f to Color.Transparent,
-                                1.0f to Color.Transparent,
-                            ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to baseColor,
+                            0.38f to baseColor,
+                            0.58f to baseColor.copy(alpha = 0.72f),
+                            0.82f to Color.Transparent,
+                            1.0f to Color.Transparent,
                         ),
-                )
-            }
+                    ),
+            )
         } else if (focusedAppIcon != null) {
             Box(
                 modifier = Modifier

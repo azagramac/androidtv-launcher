@@ -26,7 +26,7 @@
     <string name="style_squircle">Superelipse</string>
     <string name="style_classic">Clásico</string>
     <string name="settings_show_preview">Vista previa de contenido</string>
-    <string name="settings_show_non_tv">Mostrar aplicaciones que no son de TV</string>
+    <string name="settings_show_non_tv">Apps que no son de TV</string>
     <string name="settings_export">Exportar configuración</string>
     <string name="settings_import">Importar configuración</string>
     <string name="settings_export_ok">Configuración exportada en %1$s</string>
@@ -38,4 +38,12 @@
     <string name="network_disconnected">Sin conexión</string>
     <string name="settings_on">Activado</string>
     <string name="settings_off">Desactivado</string>
+    <string name="action_move">Mover</string>
+    <string name="move_mode_hint">Usa ◀ ▶ para ordenar · Pulsa OK o Atrás para fijar</string>
+    <string name="settings_network">Red</string>
+    <string name="network_connected">Conectado</string>
+    <string name="settings_developer">Opciones de desarrollo</string>
+    <string name="settings_section_appearance">Apariencia</string>
+    <string name="settings_export_short">Exportar</string>
+    <string name="settings_import_short">Importar</string>
 </resources>

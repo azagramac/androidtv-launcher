@@ -38,4 +38,12 @@
     <string name="network_disconnected">Aucune connexion</string>
     <string name="settings_on">Activé</string>
     <string name="settings_off">Désactivé</string>
+    <string name="action_move">Déplacer</string>
+    <string name="move_mode_hint">Utilisez ◀ ▶ pour réorganiser · OK ou Retour pour valider</string>
+    <string name="settings_network">Réseau</string>
+    <string name="network_connected">Connecté</string>
+    <string name="settings_developer">Options pour les développeurs</string>
+    <string name="settings_section_appearance">Apparence</string>
+    <string name="settings_export_short">Exporter</string>
+    <string name="settings_import_short">Importer</string>
 </resources>

@@ -45,6 +45,8 @@ data class TvLauncherUiState(
     val clock: ClockState = ClockState(""),
     val preview: TvPreviewState = TvPreviewState.Idle,
     val accentColor: Int = DEFAULT_ACCENT,
+    val movingPackage: String? = null,
+    val developerOptionsAvailable: Boolean = false,
     val homeTick: Int = 0,
     val message: UiMessage? = null,
 ) {
@@ -58,6 +60,8 @@ private data class LocalState(
     val tab: NavTab = NavTab.HOME,
     val preview: TvPreviewState = TvPreviewState.Idle,
     val accent: Int = TvLauncherUiState.DEFAULT_ACCENT,
+    val movingPackage: String? = null,
+    val developerOptionsAvailable: Boolean = false,
     val homeTick: Int = 0,
     val message: UiMessage? = null,
 )
@@ -70,7 +74,9 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private val previews = container.previews
     private val settingsStore = container.settings
 
-    private val local = MutableStateFlow(LocalState())
+    private val local = MutableStateFlow(
+        LocalState(developerOptionsAvailable = appsRepo.isDeveloperOptionsAvailable()),
+    )
     private val focusedPackage = MutableStateFlow<String?>(null)
 
     val state: StateFlow<TvLauncherUiState> = combine(
@@ -90,6 +96,8 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             clock = clock,
             preview = l.preview,
             accentColor = l.accent,
+            movingPackage = l.movingPackage,
+            developerOptionsAvailable = l.developerOptionsAvailable,
             homeTick = l.homeTick,
             message = l.message,
         )
@@ -138,10 +146,31 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- Navegación / foco ---
-    fun selectTab(tab: NavTab) = local.update { it.copy(tab = tab) }
-    fun goHome() = local.update { it.copy(tab = NavTab.HOME, homeTick = it.homeTick + 1) }
+    fun selectTab(tab: NavTab) = local.update {
+        it.copy(
+            tab = tab,
+            movingPackage = null,
+            developerOptionsAvailable = if (tab == NavTab.SETTINGS) appsRepo.isDeveloperOptionsAvailable() else it.developerOptionsAvailable,
+        )
+    }
+
+    fun goHome() = local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
     fun onAppFocused(app: TvAppInfo) { focusedPackage.value = app.packageName }
     fun clearMessage() = local.update { it.copy(message = null) }
+
+    // --- Modo mover (reordenar directamente con D-Pad como el launcher oficial) ---
+    fun startMoving(app: TvAppInfo) = local.update {
+        it.copy(tab = NavTab.HOME, movingPackage = app.packageName)
+    }
+
+    fun stopMoving() = local.update { it.copy(movingPackage = null) }
+
+    fun moveApp(packageName: String, delta: Int) {
+        val s = state.value
+        val pinnedPkgs = s.pinned.mapTo(HashSet()) { it.packageName }
+        val visibleOrder = (s.pinned + s.apps.filter { it.packageName !in pinnedPkgs }).map { it.packageName }
+        viewModelScope.launch { settingsStore.moveInOrder(packageName, delta, visibleOrder) }
+    }
 
     // --- Acciones sobre apps ---
     fun launchApp(app: TvAppInfo) = appsRepo.launchApp(app)
@@ -149,16 +178,39 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     fun openAppInfo(app: TvAppInfo) = appsRepo.openAppInfo(app.packageName)
     fun uninstallApp(app: TvAppInfo) = appsRepo.uninstall(app.packageName)
     fun togglePin(app: TvAppInfo) { viewModelScope.launch { settingsStore.togglePin(app.packageName) } }
-    fun movePinned(app: TvAppInfo, delta: Int) { viewModelScope.launch { settingsStore.movePinned(app.packageName, delta) } }
 
-    // --- Ajustes del sistema (Intents reales) ---
+    // --- Ajustes del sistema (Intents reales con fallback seguro) ---
     fun openSystemSettings() = appsRepo.openSystemSettings(Settings.ACTION_SETTINGS)
-    fun openDisplaySettings() = appsRepo.openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS)
-    fun openWifiSettings() = appsRepo.openSystemSettings(Settings.ACTION_WIFI_SETTINGS)
-    fun openAllAppsSettings() = appsRepo.openSystemSettings(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS)
+
+    fun openNetworkSettings() {
+        when (state.value.network) {
+            NetworkState.Ethernet -> appsRepo.openSystemSettings(
+                Settings.ACTION_WIRELESS_SETTINGS,
+                Settings.ACTION_WIFI_SETTINGS,
+            )
+            else -> appsRepo.openSystemSettings(
+                Settings.ACTION_WIFI_SETTINGS,
+                Settings.ACTION_WIRELESS_SETTINGS,
+            )
+        }
+    }
+
+    fun openAllAppsSettings() = appsRepo.openSystemSettings(
+        Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS,
+        Settings.ACTION_APPLICATION_SETTINGS,
+    )
+
+    fun openDeveloperOptions() = appsRepo.openSystemSettings(
+        Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+    )
 
     // --- Ajustes persistentes ---
-    fun setIconStyle(s: IconContainerStyle) { viewModelScope.launch { settingsStore.setIconStyle(s) } }
+    fun cycleIconStyle() {
+        val values = IconContainerStyle.entries
+        val next = values[(state.value.settings.iconStyle.ordinal + 1) % values.size]
+        viewModelScope.launch { settingsStore.setIconStyle(next) }
+    }
+
     fun setShowContentPreview(v: Boolean) { viewModelScope.launch { settingsStore.setShowContentPreview(v) } }
     fun setShowNonTvApps(v: Boolean) { viewModelScope.launch { settingsStore.setShowNonTvApps(v) } }
 

@@ -83,6 +83,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
 
     // Foco inicial / al cambiar de pestaña o pulsar HOME.
     LaunchedEffect(state.tab, state.homeTick, hasApps) {
+        if (state.movingPackage != null) return@LaunchedEffect
         withFrameNanos { }
         val target = when (state.tab) {
             NavTab.HOME -> dockFocus
@@ -101,8 +102,13 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         }
     }
 
-    // Como launcher, "Atrás" nunca cierra la actividad: vuelve a Inicio.
-    BackHandler { if (state.tab != NavTab.HOME) viewModel.selectTab(NavTab.HOME) }
+    // Como launcher, "Atrás" nunca cierra la actividad: sale de modo mover o vuelve a Inicio.
+    BackHandler {
+        when {
+            state.movingPackage != null -> viewModel.stopMoving()
+            state.tab != NavTab.HOME -> viewModel.selectTab(NavTab.HOME)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -168,18 +174,28 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     apps = homeApps,
                                     style = state.settings.iconStyle,
                                     firstItemFocus = dockFocus,
+                                    movingPackage = state.movingPackage,
+                                    accentColor = accentTokens.buttonContainer,
+                                    onAccentColor = accentTokens.onButtonContainer,
                                     onFocused = viewModel::onAppFocused,
                                     onClick = viewModel::launchApp,
                                     onMenu = { menuApp = it },
+                                    onMove = viewModel::moveApp,
+                                    onStopMoving = viewModel::stopMoving,
                                 )
                             } else {
                                 EmptyHint(stringResource(R.string.apps_empty))
                             }
-                            if (state.pinned.isEmpty() && hasApps) {
+                            val bottomHint = when {
+                                state.movingPackage != null -> stringResource(R.string.move_mode_hint)
+                                state.pinned.isEmpty() && hasApps -> stringResource(R.string.favorites_empty)
+                                else -> null
+                            }
+                            if (bottomHint != null) {
                                 Text(
-                                    text = stringResource(R.string.favorites_empty),
+                                    text = bottomHint,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TvColors.OnSurfaceVariant,
+                                    color = if (state.movingPackage != null) accentTokens.buttonContainer else TvColors.OnSurfaceVariant,
                                     modifier = Modifier.padding(start = 44.dp, bottom = 14.dp),
                                 )
                             } else {
@@ -213,13 +229,16 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         ) {
             SettingsDrawer(
                 settings = state.settings,
+                network = state.network,
+                clock = state.clock,
+                developerOptionsAvailable = state.developerOptionsAvailable,
                 accent = accentTokens,
                 firstItemFocus = drawerFocus,
-                onSystem = viewModel::openSystemSettings,
-                onDisplay = viewModel::openDisplaySettings,
-                onWifi = viewModel::openWifiSettings,
+                onNetwork = viewModel::openNetworkSettings,
                 onAllApps = viewModel::openAllAppsSettings,
-                onIconStyle = viewModel::setIconStyle,
+                onSystem = viewModel::openSystemSettings,
+                onDeveloperOptions = viewModel::openDeveloperOptions,
+                onCycleIconStyle = viewModel::cycleIconStyle,
                 onShowPreview = viewModel::setShowContentPreview,
                 onShowNonTv = viewModel::setShowNonTvApps,
                 onExport = viewModel::exportBackup,
@@ -233,10 +252,11 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         AppActionDialog(
             app = app,
             pinned = pinned,
+            accentColor = accentTokens.buttonContainer,
             onDismiss = { menuApp = null },
             onOpen = { viewModel.launchApp(app) },
+            onStartMove = { viewModel.startMoving(app) },
             onTogglePin = { viewModel.togglePin(app) },
-            onMove = { delta -> viewModel.movePinned(app, delta) },
             onInfo = { viewModel.openAppInfo(app) },
             onUninstall = { viewModel.uninstallApp(app) },
         )

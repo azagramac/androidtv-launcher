@@ -1,5 +1,6 @@
 package dev.azagra.tvlauncher.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,21 +19,27 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -41,10 +49,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -59,13 +69,14 @@ import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import kotlinx.coroutines.launch
 
 private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
 
 /**
- * Tarjeta 16:9 de aplicación: usa el banner oficial Leanback a sangre (sin doble caja),
- * o cae limpiamente a un fondo tonal con el icono redondeado centrado.
+ * Tarjeta 16:9 de aplicación: banner oficial Leanback a sangre (sin doble caja) o icono redondeado centrado.
+ * Soporta estado visual de "Modo mover" (estilo launcher oficial de Android TV) y evita clicks fantasma tras long-press.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -76,17 +87,29 @@ fun AppCard(
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
     modifier: Modifier = Modifier,
+    isMoving: Boolean = false,
+    accentColor: Color = TvColors.Accent,
+    onAccentColor: Color = TvColors.OnAccent,
 ) {
     val shape = RoundedCornerShape(style.cornerDp.dp)
     var isFocused by remember { mutableStateOf(false) }
+    var lastLongClickAt by remember { mutableLongStateOf(0L) }
 
     Column(
         modifier = Modifier.width(CARD_WIDTH),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
-            onClick = { onClick(app) },
-            onLongClick = { onMenu(app) },
+            onClick = {
+                // Evita que el KeyUp de una pulsación larga lance la app inmediatamente.
+                if (SystemClock.uptimeMillis() - lastLongClickAt > 500L) {
+                    onClick(app)
+                }
+            },
+            onLongClick = {
+                lastLongClickAt = SystemClock.uptimeMillis()
+                onMenu(app)
+            },
             modifier = modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .onFocusChanged {
@@ -106,41 +129,73 @@ fun AppCard(
                 containerColor = TvColors.Surface2,
                 focusedContainerColor = TvColors.Surface3,
             ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = if (isMoving) 1.10f else 1.07f),
             border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvColors.SubtleBorder), shape = shape),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvColors.FocusBorder), shape = shape),
+                border = Border(
+                    BorderStroke(if (isMoving) 3.dp else 1.dp, if (isMoving) accentColor else TvColors.SubtleBorder),
+                    shape = shape,
+                ),
+                focusedBorder = Border(
+                    BorderStroke(if (isMoving) 3.dp else 2.5.dp, if (isMoving) accentColor else TvColors.FocusBorder),
+                    shape = shape,
+                ),
             ),
         ) {
-            val banner = app.banner
-            if (banner != null) {
-                Image(
-                    bitmap = banner,
-                    contentDescription = app.label,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(TvColors.Surface3, TvColors.Surface1),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val icon = app.icon
-                    if (icon != null) {
-                        Image(
-                            bitmap = icon,
-                            contentDescription = app.label,
-                            contentScale = ContentScale.Crop,
+            Box(Modifier.fillMaxSize()) {
+                val banner = app.banner
+                if (banner != null) {
+                    Image(
+                        bitmap = banner,
+                        contentDescription = app.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.linearGradient(listOf(TvColors.Surface3, TvColors.Surface1))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val icon = app.icon
+                        if (icon != null) {
+                            Image(
+                                bitmap = icon,
+                                contentDescription = app.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
+                    }
+                }
+
+                if (isMoving) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x6607080B)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                        )
+                                .clip(CircleShape)
+                                .background(accentColor)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = stringResource(R.string.action_move),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = onAccentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -148,7 +203,7 @@ fun AppCard(
         Text(
             text = app.label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (isFocused) TvColors.OnSurface else TvColors.OnSurfaceVariant,
+            color = if (isFocused || isMoving) TvColors.OnSurface else TvColors.OnSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
@@ -161,24 +216,111 @@ fun AppDock(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
     firstItemFocus: FocusRequester,
+    movingPackage: String?,
+    accentColor: Color,
+    onAccentColor: Color,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onStopMoving: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val requesters = remember { HashMap<String, FocusRequester>() }
+
+    // Mantiene el foco y el scroll siempre sobre la tarjeta que se está moviendo.
+    LaunchedEffect(movingPackage, apps) {
+        if (movingPackage != null) {
+            val idx = apps.indexOfFirst { it.packageName == movingPackage }
+            if (idx >= 0) {
+                listState.animateScrollToItem(maxOf(0, idx - 1))
+                withFrameNanos { }
+                runCatching { requesters[apps[idx].key]?.requestFocus() }
+            }
+        }
+    }
+
+    fun focusIndex(targetIdx: Int) {
+        if (targetIdx !in apps.indices) return
+        val targetKey = apps[targetIdx].key
+        scope.launch {
+            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+            if (!visible) {
+                listState.animateScrollToItem(maxOf(0, targetIdx - 1))
+                withFrameNanos { }
+            }
+            if (runCatching { requesters[targetKey]?.requestFocus() }.isFailure) {
+                listState.scrollToItem(targetIdx)
+                withFrameNanos { }
+                runCatching { requesters[targetKey]?.requestFocus() }
+            }
+        }
+    }
+
     LazyRow(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 44.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
+            val itemRequester = remember(app.key) {
+                requesters.getOrPut(app.key) { FocusRequester() }
+            }
+            val isMoving = app.packageName == movingPackage
+            val baseMod = Modifier
+                .focusRequester(itemRequester)
+                .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                .onPreviewKeyEvent { e ->
+                    if (isMoving) {
+                        when {
+                            e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft -> {
+                                onMove(app.packageName, -1)
+                                true
+                            }
+                            e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight -> {
+                                onMove(app.packageName, +1)
+                                true
+                            }
+                            e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                                true
+                            }
+                            e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.Back) -> {
+                                onStopMoving()
+                                true
+                            }
+                            else -> false
+                        }
+                    } else if (e.type == KeyEventType.KeyDown) {
+                        // Navegación determinista izquierda/derecha: garantiza que nunca se quede atascado al final.
+                        when (e.key) {
+                            Key.DirectionLeft -> {
+                                if (index > 0) focusIndex(index - 1)
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                if (index < apps.lastIndex) focusIndex(index + 1)
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
+                }
+
             AppCard(
                 app = app,
                 style = style,
                 onFocused = onFocused,
-                onClick = onClick,
-                onMenu = onMenu,
-                modifier = if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier,
+                onClick = { if (isMoving) onStopMoving() else onClick(it) },
+                onMenu = { if (!isMoving) onMenu(it) },
+                modifier = baseMod,
+                isMoving = isMoving,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
             )
         }
     }
@@ -218,19 +360,26 @@ fun AppGrid(
 fun AppActionDialog(
     app: TvAppInfo,
     pinned: Boolean,
+    accentColor: Color,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    onStartMove: () -> Unit,
     onTogglePin: () -> Unit,
-    onMove: (Int) -> Unit,
     onInfo: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    // Guarda contra KeyUp residual al soltar el botón tras la pulsación larga que abrió el diálogo.
+    val openedAt = remember { SystemClock.uptimeMillis() }
+    fun safeAction(block: () -> Unit) {
+        if (SystemClock.uptimeMillis() - openedAt > 350L) block()
+    }
+
     val shape = RoundedCornerShape(28.dp)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .width(360.dp)
+                .width(340.dp)
                 .clip(shape)
                 .background(TvColors.Surface1)
                 .border(1.dp, TvColors.SubtleBorder, shape)
@@ -245,18 +394,37 @@ fun AppActionDialog(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
-            ActionRow(Icons.Rounded.PlayArrow, stringResource(R.string.action_open), { onDismiss(); onOpen() }, Modifier.focusRequester(first))
             ActionRow(
-                Icons.Rounded.PushPin,
-                stringResource(if (pinned) R.string.action_unpin else R.string.action_pin),
-                { onTogglePin(); onDismiss() },
+                icon = Icons.Rounded.OpenWith,
+                text = stringResource(R.string.action_move),
+                onClick = { safeAction { onDismiss(); onStartMove() } },
+                modifier = Modifier.focusRequester(first),
+                accentColor = accentColor,
             )
-            if (pinned) {
-                ActionRow(Icons.Rounded.ChevronLeft, stringResource(R.string.action_move_left), { onMove(-1) })
-                ActionRow(Icons.Rounded.ChevronRight, stringResource(R.string.action_move_right), { onMove(1) })
-            }
-            ActionRow(Icons.Rounded.Info, stringResource(R.string.action_app_info), { onDismiss(); onInfo() })
-            ActionRow(Icons.Rounded.Delete, stringResource(R.string.action_uninstall), { onDismiss(); onUninstall() })
+            ActionRow(
+                icon = Icons.Rounded.PlayArrow,
+                text = stringResource(R.string.action_open),
+                onClick = { safeAction { onDismiss(); onOpen() } },
+                accentColor = accentColor,
+            )
+            ActionRow(
+                icon = Icons.Rounded.PushPin,
+                text = stringResource(if (pinned) R.string.action_unpin else R.string.action_pin),
+                onClick = { safeAction { onTogglePin(); onDismiss() } },
+                accentColor = accentColor,
+            )
+            ActionRow(
+                icon = Icons.Rounded.Info,
+                text = stringResource(R.string.action_app_info),
+                onClick = { safeAction { onDismiss(); onInfo() } },
+                accentColor = accentColor,
+            )
+            ActionRow(
+                icon = Icons.Rounded.Delete,
+                text = stringResource(R.string.action_uninstall),
+                onClick = { safeAction { onDismiss(); onUninstall() } },
+                accentColor = accentColor,
+            )
         }
     }
     LaunchedEffect(Unit) {

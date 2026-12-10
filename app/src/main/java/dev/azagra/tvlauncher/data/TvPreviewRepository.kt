@@ -4,15 +4,14 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
+import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.BaseColumns
 import android.util.LruCache
-import androidx.tvprovider.media.tv.Channel
-import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
-import androidx.tvprovider.media.tv.WatchNextProgram
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -90,23 +89,13 @@ class TvPreviewRepository(context: Context) {
         val out = ArrayList<TvPreviewItem>()
         limitedQuery(
             TvContractCompat.WatchNextPrograms.CONTENT_URI,
-            WatchNextProgram.PROJECTION,
+            WATCH_NEXT_PROJECTION,
             "${TvContractCompat.WatchNextPrograms.COLUMN_PACKAGE_NAME}=?",
             arrayOf(pkg),
             "${TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS} DESC",
         )?.use { c ->
             while (c.moveToNext() && out.size < MAX_ITEMS) {
-                val p = WatchNextProgram.fromCursor(c)
-                out += TvPreviewItem(
-                    id = p.id,
-                    packageName = pkg,
-                    title = p.title.orEmpty(),
-                    subtitle = p.description,
-                    posterArtUri = p.posterArtUri?.toString(),
-                    intentUri = p.intentUri?.toString(),
-                    isWatchNext = true,
-                    playbackProgress = progress(p.lastPlaybackPositionMillis, p.durationMillis),
-                )
+                out += c.toPreviewItem(pkg, isWatchNext = true)
             }
         }
         return out
@@ -117,41 +106,72 @@ class TvPreviewRepository(context: Context) {
         val channelIds = ArrayList<Long>()
         resolver.query(
             TvContractCompat.Channels.CONTENT_URI,
-            Channel.PROJECTION,
+            CHANNEL_PROJECTION,
             "${TvContractCompat.Channels.COLUMN_PACKAGE_NAME}=?",
             arrayOf(pkg),
             null,
         )?.use { c ->
+            val idIdx = c.getColumnIndex(BaseColumns._ID)
+            val typeIdx = c.getColumnIndex(TvContractCompat.Channels.COLUMN_TYPE)
+            val browsableIdx = c.getColumnIndex(TvContractCompat.Channels.COLUMN_BROWSABLE)
             while (c.moveToNext()) {
-                val ch = Channel.fromCursor(c)
-                if (ch.type == TvContractCompat.Channels.TYPE_PREVIEW && ch.isBrowsable) channelIds += ch.id
+                val type = if (typeIdx >= 0) c.getString(typeIdx) else null
+                val browsable = browsableIdx >= 0 && c.getInt(browsableIdx) == 1
+                if (idIdx >= 0 && type == TvContractCompat.Channels.TYPE_PREVIEW && browsable) {
+                    channelIds += c.getLong(idIdx)
+                }
             }
         }
         if (channelIds.isEmpty()) return emptyList()
         val out = ArrayList<TvPreviewItem>()
         limitedQuery(
             TvContractCompat.PreviewPrograms.CONTENT_URI,
-            PreviewProgram.PROJECTION,
+            PREVIEW_PROJECTION,
             "${TvContractCompat.PreviewPrograms.COLUMN_PACKAGE_NAME}=? AND " +
                 "${TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID} IN (${channelIds.joinToString(",")})",
             arrayOf(pkg),
             "${TvContractCompat.PreviewPrograms.COLUMN_WEIGHT} DESC",
         )?.use { c ->
             while (c.moveToNext() && out.size < limit) {
-                val p = PreviewProgram.fromCursor(c)
-                out += TvPreviewItem(
-                    id = p.id,
-                    packageName = pkg,
-                    title = p.title.orEmpty(),
-                    subtitle = p.description,
-                    posterArtUri = p.posterArtUri?.toString(),
-                    intentUri = p.intentUri?.toString(),
-                    isWatchNext = false,
-                    playbackProgress = progress(p.lastPlaybackPositionMillis, p.durationMillis),
-                )
+                out += c.toPreviewItem(pkg, isWatchNext = false)
             }
         }
         return out
+    }
+
+    private fun Cursor.toPreviewItem(pkg: String, isWatchNext: Boolean): TvPreviewItem {
+        val id = longOrDefault(BaseColumns._ID, 0L)
+        val title = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_TITLE).orEmpty()
+        val subtitle = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_SHORT_DESCRIPTION)
+        val poster = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI)
+        val intentUri = stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI)
+        val pos = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, 0)
+        val dur = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS, 0)
+        return TvPreviewItem(
+            id = id,
+            packageName = pkg,
+            title = title,
+            subtitle = subtitle,
+            posterArtUri = poster,
+            intentUri = intentUri,
+            isWatchNext = isWatchNext,
+            playbackProgress = progress(pos, dur),
+        )
+    }
+
+    private fun Cursor.stringOrNull(column: String): String? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getString(idx) else null
+    }
+
+    private fun Cursor.intOrDefault(column: String, fallback: Int): Int {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getInt(idx) else fallback
+    }
+
+    private fun Cursor.longOrDefault(column: String, fallback: Long): Long {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getLong(idx) else fallback
     }
 
     private fun progress(position: Int, duration: Int): Float? =
@@ -171,5 +191,31 @@ class TvPreviewRepository(context: Context) {
 
     private companion object {
         const val MAX_ITEMS = 10
+
+        val CHANNEL_PROJECTION = arrayOf(
+            BaseColumns._ID,
+            TvContractCompat.Channels.COLUMN_TYPE,
+            TvContractCompat.Channels.COLUMN_BROWSABLE,
+        )
+
+        val WATCH_NEXT_PROJECTION = arrayOf(
+            BaseColumns._ID,
+            TvContractCompat.WatchNextPrograms.COLUMN_TITLE,
+            TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI,
+            TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI,
+            TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+            TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS,
+        )
+
+        val PREVIEW_PROJECTION = arrayOf(
+            BaseColumns._ID,
+            TvContractCompat.PreviewPrograms.COLUMN_TITLE,
+            TvContractCompat.PreviewPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI,
+            TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI,
+            TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+            TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS,
+        )
     }
 }

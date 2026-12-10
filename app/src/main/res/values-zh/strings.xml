@@ -38,4 +38,12 @@
     <string name="network_disconnected">无网络连接</string>
     <string name="settings_on">开</string>
     <string name="settings_off">关</string>
+    <string name="action_move">移动</string>
+    <string name="move_mode_hint">使用 ◀ ▶ 调整顺序 · 按确定或返回键完成</string>
+    <string name="settings_network">网络</string>
+    <string name="network_connected">已连接</string>
+    <string name="settings_developer">开发者选项</string>
+    <string name="settings_section_appearance">外观</string>
+    <string name="settings_export_short">导出</string>
+    <string name="settings_import_short">导入</string>
 </resources>

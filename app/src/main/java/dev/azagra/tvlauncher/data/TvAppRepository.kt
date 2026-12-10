@@ -225,9 +225,24 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         runCatching { appContext.startActivity(i) }
     }
 
-    fun openSystemSettings(action: String) {
-        val i = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+    fun isDeveloperOptionsAvailable(): Boolean = runCatching {
+        val enabled = Settings.Global.getInt(
+            appContext.contentResolver,
+            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+            0,
+        ) == 1
+        enabled && Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).resolveActivity(pm) != null
+    }.getOrDefault(false)
+
+    /** Prueba cada Intent en orden y cae a ACTION_SETTINGS si el firmware TV no expone el acceso directo. */
+    fun openSystemSettings(vararg actions: String) {
+        val candidates = actions.toList() + Settings.ACTION_SETTINGS
+        for (action in candidates) {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(pm) != null) {
+                if (runCatching { appContext.startActivity(intent) }.isSuccess) return
+            }
+        }
     }
 
     private companion object {
