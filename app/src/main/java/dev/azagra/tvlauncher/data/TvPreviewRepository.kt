@@ -44,6 +44,7 @@ class TvPreviewRepository(context: Context) {
     private val tmdb = TmdbCatalogRepository(appContext)
     private val jellyfinDiskCacheFile = File(appContext.cacheDir, "jellyfin_latest_cache.json")
     @Volatile private var jellyfinCachedAtMs = 0L
+    @Volatile private var tvProviderDenied = false
 
     private val _invalidations = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
@@ -88,7 +89,7 @@ class TvPreviewRepository(context: Context) {
     ): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
         val cacheKey = when {
             isJellyfinPackage(packageName) -> "$packageName|$jellyfinUrl|$jellyfinUserId"
-            tmdb.providerFor(packageName) != null -> "$packageName|tmdb:${tmdbApiKey.isNotBlank()}"
+            tmdb.providerFor(packageName) != null -> "$packageName|tmdb:${tmdbApiKey.hashCode()}"
             else -> packageName
         }
         cache.get(cacheKey)?.let { cached ->
@@ -110,9 +111,22 @@ class TvPreviewRepository(context: Context) {
                     return@runCatching apiItems
                 }
             }
-            val watchNext = queryWatchNext(packageName)
-            val remaining = MAX_ITEMS - watchNext.size
-            val fromTvProvider = watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
+            // Aislamos TvProvider en su propio runCatching para que SecurityException en Android 14
+            // nunca aborte TMDB ni Jellyfin MediaContentProvider.
+            val fromTvProvider = if (tvProviderDenied) {
+                emptyList()
+            } else {
+                runCatching {
+                    val watchNext = queryWatchNext(packageName)
+                    val remaining = MAX_ITEMS - watchNext.size
+                    watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
+                }.onFailure { err ->
+                    if (err is SecurityException) {
+                        tvProviderDenied = true
+                        TvDiagLog.action("tvProviderDenied", "Android 14 restricts TvProvider; using modular providers")
+                    }
+                }.getOrDefault(emptyList())
+            }
             when {
                 fromTvProvider.isNotEmpty() -> fromTvProvider
                 isJellyfinPackage(packageName) -> queryJellyfinProvider(packageName)

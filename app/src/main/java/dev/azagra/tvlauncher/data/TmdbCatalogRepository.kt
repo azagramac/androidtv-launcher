@@ -37,28 +37,34 @@ class TmdbCatalogRepository(context: Context) {
         val key = apiKey.trim()
         if (key.isBlank()) return@withContext emptyList()
 
-        memoryCache.get(spec.providerId)?.let { return@withContext it }
+        val memKey = "${spec.providerId}|${key.hashCode()}"
+        memoryCache.get(memKey)?.let { return@withContext it }
 
         val fromDisk = readDiskCache(spec.providerId, packageName)
         if (fromDisk != null) {
-            memoryCache.put(spec.providerId, fromDisk)
+            memoryCache.put(memKey, fromDisk)
             return@withContext fromDisk
         }
 
         val tvItems = fetchDiscover(packageName, spec.providerId, key, isTv = true)
         val movieItems = fetchDiscover(packageName, spec.providerId, key, isTv = false)
 
-        // Intercala series y películas para un carrusel variado (máx. 12 elementos).
+        // Intercala series y películas deduplicando por título (máx. 12 elementos).
+        val seenTitles = HashSet<String>()
         val merged = ArrayList<PreviewMediaItem>(MAX_ITEMS)
         val maxLen = maxOf(tvItems.size, movieItems.size)
         for (i in 0 until maxLen) {
-            if (i < tvItems.size && merged.size < MAX_ITEMS) merged += tvItems[i]
-            if (i < movieItems.size && merged.size < MAX_ITEMS) merged += movieItems[i]
+            if (i < tvItems.size && merged.size < MAX_ITEMS && seenTitles.add(tvItems[i].title.lowercase())) {
+                merged += tvItems[i]
+            }
+            if (i < movieItems.size && merged.size < MAX_ITEMS && seenTitles.add(movieItems[i].title.lowercase())) {
+                merged += movieItems[i]
+            }
         }
 
         TvDiagLog.action("tmdbLoad", "pkg=$packageName provider=${spec.providerId} count=${merged.size}")
         if (merged.isNotEmpty()) {
-            memoryCache.put(spec.providerId, merged)
+            memoryCache.put(memKey, merged)
             writeDiskCache(spec.providerId, merged)
         }
         merged

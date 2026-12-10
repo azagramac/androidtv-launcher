@@ -109,24 +109,29 @@ fun AmbientWallpaperLayer(
             .fillMaxSize()
             .background(WallpaperBase)
             .drawBehind {
+                // Un único radialGradient ligero a pantalla completa (0 recomposiciones por frame; ideal para Mali-G31).
                 drawRect(
                     Brush.radialGradient(
-                        colors = listOf(ambientAccent.value.copy(alpha = 0.28f), Color.Transparent),
-                        center = Offset(size.width * 0.78f, size.height * 0.14f),
-                        radius = size.width * 0.78f,
+                        colors = listOf(
+                            ambientAccent.value.copy(alpha = 0.34f),
+                            ambientAccent.value.copy(alpha = 0.12f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.76f, size.height * 0.18f),
+                        radius = size.width * 0.72f,
                     ),
                 )
             },
     ) {
         Crossfade(
             targetState = target,
-            animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
             label = "ambientWallpaperCrossfade",
         ) { current ->
             when (current) {
                 is WallpaperTarget.Backdrop -> FullScreenBackdrop(current.url)
                 is WallpaperTarget.PosterCollage -> DiagonalPosterCollage(current.posterUrls)
-                is WallpaperTarget.BrandFallback -> BrandAmbientWallpaper(ambientAccent.value)
+                is WallpaperTarget.BrandFallback -> Box(Modifier.fillMaxSize())
             }
         }
     }
@@ -140,7 +145,7 @@ private fun FullScreenBackdrop(url: String) {
             .data(url)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(false)
-            .size(960, 540)
+            .size(854, 480)
             .build()
     }
     Box(Modifier.fillMaxSize()) {
@@ -185,24 +190,24 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
     val context = LocalContext.current
     val tiles = remember(posterUrls) {
         if (posterUrls.isEmpty()) emptyList()
-        else List(18) { idx -> posterUrls[idx % posterUrls.size] }
+        else List(12) { idx -> posterUrls[idx % posterUrls.size] }
     }
     Box(Modifier.fillMaxSize()) {
-        // Mosaico diagonal inclinado -14° a opacidad tenue (0.24f) acelerado por GPU via graphicsLayer.
+        // Mosaico diagonal optimizado (12 teselas 160x240 RGB_565) para mantener bajo fill-rate en Mali-G31.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .fillMaxWidth(0.90f)
-                .fillMaxHeight(0.92f)
+                .fillMaxWidth(0.84f)
+                .fillMaxHeight(0.88f)
                 .graphicsLayer {
                     rotationZ = -14f
-                    scaleX = 1.28f
-                    scaleY = 1.28f
-                    alpha = 0.24f
+                    scaleX = 1.25f
+                    scaleY = 1.25f
+                    alpha = 0.22f
                 },
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            for (row in 0 until 3) {
+            for (row in 0 until 2) {
                 Row(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -214,7 +219,7 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
                                 .data(url)
                                 .bitmapConfig(Bitmap.Config.RGB_565)
                                 .allowHardware(false)
-                                .size(180, 270)
+                                .size(160, 240)
                                 .build()
                         }
                         AsyncImage(
@@ -256,38 +261,4 @@ private fun DiagonalPosterCollage(posterUrls: List<String>) {
                 ),
         )
     }
-}
-
-/** Fondo ambiental cromático suave sin logos gigantes como marca de agua. */
-@Composable
-private fun BrandAmbientWallpaper(accentColor: Color) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                // Aurora principal arriba-derecha en el color dominante de la app
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.26f),
-                            accentColor.copy(alpha = 0.08f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.76f, size.height * 0.20f),
-                        radius = size.width * 0.68f,
-                    ),
-                )
-                // Profundidad secundaria sutil abajo-izquierda
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.12f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.18f, size.height * 0.82f),
-                        radius = size.width * 0.50f,
-                    ),
-                )
-            },
-    )
 }
