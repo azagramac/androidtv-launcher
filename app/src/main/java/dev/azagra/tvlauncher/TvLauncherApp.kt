@@ -8,6 +8,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
 import dev.azagra.tvlauncher.data.NetworkStatusRepository
 import dev.azagra.tvlauncher.data.SystemClockRepository
 import dev.azagra.tvlauncher.data.TvAppRepository
@@ -43,7 +44,7 @@ class TvLauncherApp : Application(), SingletonImageLoader.Factory {
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_cache"))
+                    .directory(cacheDir.resolve("coil_cache").toOkioPath())
                     .maxSizeBytes(50L * 1024 * 1024)
                     .build()
             }

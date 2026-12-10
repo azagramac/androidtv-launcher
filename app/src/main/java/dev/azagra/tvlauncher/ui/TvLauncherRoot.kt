@@ -2,9 +2,8 @@ package dev.azagra.tvlauncher.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -168,7 +167,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = state.tab == NavTab.SETTINGS,
                     modifier = Modifier.align(Alignment.CenterEnd),
                     enter = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it },
