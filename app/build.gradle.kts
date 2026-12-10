@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -25,11 +28,11 @@ android {
     signingConfigs {
         // Sideload: si no hay keystore.properties se firma con la clave debug.
         create("sideload") {
-            val props = java.util.Properties()
+            val props = Properties()
             val f = rootProject.file("keystore.properties")
             if (f.exists()) {
                 f.inputStream().use { props.load(it) }
-                val path = props.getProperty("storeFile")
+                val path = props.getProperty("storeFile").orEmpty()
                 storeFile = File(path).takeIf { it.isAbsolute } ?: rootProject.file(path)
                 storePassword = props.getProperty("storePassword")
                 keyAlias = props.getProperty("keyAlias")
