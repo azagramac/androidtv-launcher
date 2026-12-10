@@ -111,6 +111,30 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 .collect { appsRepo.setShowNonTvApps(it) }
         }
 
+        // Precalentamiento en segundo plano de Jellyfin y TMDB al arrancar para carga instantánea (0 ms).
+        viewModelScope.launch {
+            combine(
+                settingsStore.settings,
+                appsRepo.apps,
+            ) { s, apps -> s to apps }
+                .collect { (s, apps) ->
+                    if (!s.showContentPreview) return@collect
+                    if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
+                        previews.load("org.jellyfin.androidtv", s.jellyfinUrl, s.jellyfinApiKey, s.jellyfinUserId)
+                    }
+                    val tmdbKey = effectiveTmdbKey(s)
+                    if (tmdbKey.isNotBlank()) {
+                        val supported = previews.tmdbSupportedPackages()
+                        val targetPkgs = (s.pinnedPackages + apps.map { it.packageName })
+                            .distinct()
+                            .filter { it in supported }
+                        for (pkg in targetPkgs) {
+                            previews.load(pkg, tmdbApiKey = tmdbKey)
+                        }
+                    }
+                }
+        }
+
         // Fondo ambiental + carrusel contextual con debounce(140ms) para navegación rápida sin tirones.
         viewModelScope.launch {
             combine(
@@ -131,6 +155,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                                     jellyfinUrl = settings.jellyfinUrl,
                                     jellyfinApiKey = settings.jellyfinApiKey,
                                     jellyfinUserId = settings.jellyfinUserId,
+                                    tmdbApiKey = effectiveTmdbKey(settings),
                                 )
                             } else {
                                 emptyList()
@@ -298,6 +323,9 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             local.update { it.copy(message = msg) }
         }
     }
+
+    private fun effectiveTmdbKey(s: TvLauncherSettings): String =
+        s.tmdbApiKey.ifBlank { BuildConfig.TMDB_API_KEY }
 
     private companion object {
         const val WALLPAPER_DEBOUNCE_MS = 140L

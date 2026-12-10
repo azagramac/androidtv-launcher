@@ -22,11 +22,28 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         TvDiagLog.lifecycle("onCreate", "savedState=${savedInstanceState != null} action=${intent?.action}")
         enableEdgeToEdge()
+        configureRefreshRate()
         container = (application as TvLauncherApp).container
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
             TvTheme {
                 TvLauncherRoot(state = state, viewModel = viewModel)
+            }
+        }
+    }
+
+    private fun configureRefreshRate() {
+        runCatching {
+            val d = display ?: return
+            val cur = d.mode
+            val best = d.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+            if (window.attributes.preferredDisplayModeId != best.modeId) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = best.modeId
+                window.attributes = attrs
             }
         }
     }

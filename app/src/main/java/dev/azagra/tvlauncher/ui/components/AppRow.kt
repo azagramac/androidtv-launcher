@@ -1,11 +1,9 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.os.SystemClock
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,16 +52,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -144,18 +143,8 @@ fun AppDockCard(
     )
     val glowStrength = animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec = tween(260),
+        animationSpec = tween(220),
         label = "dockCardGlow",
-    )
-    val borderStart = animateColorAsState(
-        targetValue = if (active) lerp(primaryColor, Color.White, 0.28f) else TvColors.SubtleBorder,
-        animationSpec = tween(260),
-        label = "dockBorderStart",
-    )
-    val borderEnd = animateColorAsState(
-        targetValue = if (active) lerp(secondaryColor, Color.White, 0.28f) else TvColors.SubtleBorder,
-        animationSpec = tween(260),
-        label = "dockBorderEnd",
     )
 
     Column(
@@ -170,31 +159,71 @@ fun AppDockCard(
         Box(
             modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
-                .drawBehind {
-                    val g = glowStrength.value
-                    if (g > 0.01f) {
-                        // Halo exterior que sigue la silueta redondeada en 4 capas progresivas (0 blur, 0 cortes rectos).
-                        val baseCorner = cornerDp.toPx()
-                        val brush = Brush.linearGradient(
-                            colors = listOf(primaryColor, secondaryColor),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        )
-                        val layers = arrayOf(
-                            4f to 0.28f,
-                            9f to 0.16f,
-                            15f to 0.08f,
-                            21f to 0.03f,
-                        )
-                        for ((expandDp, layerAlpha) in layers) {
-                            val pad = expandDp.dp.toPx()
-                            val r = baseCorner + pad * 0.55f
+                .drawWithCache {
+                    // Precalculamos todos los pinceles una sola vez: CERO asignaciones y CERO recomposiciones por frame.
+                    // Dos focos ligeramente separados (30%/70%) para abrazar con igual intensidad las 4 esquinas redondeadas.
+                    val spreadX = 30.dp.toPx()
+                    val spreadY = 28.dp.toPx()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radiusX = (size.width * 0.54f) + spreadX
+                    val scaleY = ((size.height / 2f) + spreadY) / radiusX
+                    val leftCenter = Offset(size.width * 0.30f, size.height * 0.42f)
+                    val rightCenter = Offset(size.width * 0.70f, size.height * 0.58f)
+
+                    val primaryGlow = Brush.radialGradient(
+                        0.0f to primaryColor.copy(alpha = 0.42f),
+                        0.48f to primaryColor.copy(alpha = 0.22f),
+                        0.80f to primaryColor.copy(alpha = 0.06f),
+                        1.0f to Color.Transparent,
+                        center = leftCenter,
+                        radius = radiusX,
+                    )
+                    val secondaryGlow = Brush.radialGradient(
+                        0.0f to secondaryColor.copy(alpha = 0.38f),
+                        0.48f to secondaryColor.copy(alpha = 0.20f),
+                        0.80f to secondaryColor.copy(alpha = 0.05f),
+                        1.0f to Color.Transparent,
+                        center = rightCenter,
+                        radius = radiusX,
+                    )
+
+                    val borderRadius = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
+                    val idleStroke = Stroke(width = 1.dp.toPx())
+                    val activeStroke = Stroke(width = 2.5.dp.toPx())
+                    val activeBorderBrush = Brush.linearGradient(
+                        colors = listOf(
+                            lerp(primaryColor, Color.White, 0.28f),
+                            lerp(secondaryColor, Color.White, 0.28f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+
+                    onDrawWithContent {
+                        val g = glowStrength.value
+                        if (g > 0.01f) {
+                            withTransform({
+                                scale(scaleX = 1f, scaleY = scaleY, pivot = center)
+                            }) {
+                                drawCircle(brush = primaryGlow, radius = radiusX, center = leftCenter, alpha = g)
+                                if (secondaryColor != primaryColor) {
+                                    drawCircle(brush = secondaryGlow, radius = radiusX, center = rightCenter, alpha = g)
+                                }
+                            }
+                        }
+                        drawContent()
+                        if (g > 0.01f) {
                             drawRoundRect(
-                                brush = brush,
-                                topLeft = Offset(-pad, -pad),
-                                size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                                cornerRadius = CornerRadius(r, r),
-                                alpha = g * layerAlpha,
+                                brush = activeBorderBrush,
+                                cornerRadius = borderRadius,
+                                style = activeStroke,
+                                alpha = g,
+                            )
+                        } else {
+                            drawRoundRect(
+                                color = TvColors.SubtleBorder,
+                                cornerRadius = borderRadius,
+                                style = idleStroke,
                             )
                         }
                     }
@@ -237,20 +266,8 @@ fun AppDockCard(
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                 border = ClickableSurfaceDefaults.border(
-                    border = Border(
-                        BorderStroke(
-                            width = if (active) 2.5.dp else 1.dp,
-                            brush = Brush.linearGradient(listOf(borderStart.value, borderEnd.value)),
-                        ),
-                        shape = shape,
-                    ),
-                    focusedBorder = Border(
-                        BorderStroke(
-                            width = 2.5.dp,
-                            brush = Brush.linearGradient(listOf(borderStart.value, borderEnd.value)),
-                        ),
-                        shape = shape,
-                    ),
+                    border = Border.None,
+                    focusedBorder = Border.None,
                 ),
             ) {
                 Box(Modifier.fillMaxSize()) {
@@ -391,7 +408,7 @@ fun AppDock(
         LazyRow(
             state = listState,
             modifier = modifier,
-            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 36.dp, bottom = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
@@ -430,12 +447,25 @@ fun AppDock(
                         } else if (e.type == KeyEventType.KeyDown) {
                             when (e.key) {
                                 Key.DirectionLeft -> {
-                                    if (index > 0) focusIndex(index - 1)
-                                    true
+                                    // Dejamos que LazyRow + TvSmoothBringIntoViewSpec naveguen nativamente a 60fps si el vecino está visible.
+                                    val target = index - 1
+                                    if (target < 0) true
+                                    else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                                        focusIndex(target)
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
                                 Key.DirectionRight -> {
-                                    if (index < apps.lastIndex) focusIndex(index + 1)
-                                    true
+                                    val target = index + 1
+                                    if (target > apps.lastIndex) true
+                                    else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                                        focusIndex(target)
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
                                 Key.Back -> {
                                     onBackAtHome()
@@ -486,7 +516,7 @@ fun AppGrid(
             state = gridState,
             columns = GridCells.Adaptive(CARD_WIDTH),
             modifier = modifier,
-            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 32.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {

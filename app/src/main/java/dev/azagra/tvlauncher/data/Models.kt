@@ -85,10 +85,11 @@ data class TvLauncherSettings(
     val showNonTvApps: Boolean = false,
     /** Orden = orden de visualización en el dock. */
     val pinnedPackages: List<String> = emptyList(),
-    /** Configuración opcional del servidor local Jellyfin para /Items/Latest y collage de pósteres. */
+    /** Configuración opcional del servidor local Jellyfin y clave TMDB para novedades de streaming. */
     val jellyfinUrl: String = "",
     val jellyfinApiKey: String = "",
     val jellyfinUserId: String = "",
+    val tmdbApiKey: String = "",
 )
 
 /** Mapeo puro RSSI (dBm) -> nivel 0..4. Testeable sin Android. */

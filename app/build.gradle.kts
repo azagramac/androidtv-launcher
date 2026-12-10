@@ -6,6 +6,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val tmdbApiKey: String = (findProperty("tmdbApiKey") as String?)?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("TMDB_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: ""
+
 android {
     namespace = "dev.azagra.tvlauncher"
     compileSdk {
@@ -20,6 +28,7 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "\\\"")}\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

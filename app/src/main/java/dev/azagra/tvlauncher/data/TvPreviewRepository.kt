@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.BaseColumns
+import android.provider.MediaStore
 import android.util.LruCache
 import androidx.tvprovider.media.tv.TvContractCompat
 import dev.azagra.tvlauncher.R
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -39,6 +41,9 @@ class TvPreviewRepository(context: Context) {
     private val appContext = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
     private val cache = LruCache<String, List<PreviewMediaItem>>(24)
+    private val tmdb = TmdbCatalogRepository(appContext)
+    private val jellyfinDiskCacheFile = File(appContext.cacheDir, "jellyfin_latest_cache.json")
+    @Volatile private var jellyfinCachedAtMs = 0L
 
     private val _invalidations = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
@@ -50,7 +55,6 @@ class TvPreviewRepository(context: Context) {
 
     fun setUiVisible(visible: Boolean) {
         if (visible) {
-            cache.evictAll()
             if (observer != null) return
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
@@ -73,28 +77,47 @@ class TvPreviewRepository(context: Context) {
     fun isJellyfinPackage(packageName: String): Boolean =
         packageName == JELLYFIN_PKG || packageName == JELLYFIN_DEBUG_PKG
 
+    fun tmdbSupportedPackages(): Set<String> = tmdb.supportedPackages()
+
     suspend fun load(
         packageName: String,
         jellyfinUrl: String = "",
         jellyfinApiKey: String = "",
         jellyfinUserId: String = "",
+        tmdbApiKey: String = "",
     ): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
-        val cacheKey = if (isJellyfinPackage(packageName)) "$packageName|$jellyfinUrl|$jellyfinUserId" else packageName
-        cache.get(cacheKey)?.let { return@withContext it }
+        val cacheKey = when {
+            isJellyfinPackage(packageName) -> "$packageName|$jellyfinUrl|$jellyfinUserId"
+            tmdb.providerFor(packageName) != null -> "$packageName|tmdb:${tmdbApiKey.isNotBlank()}"
+            else -> packageName
+        }
+        cache.get(cacheKey)?.let { cached ->
+            if (!isJellyfinPackage(packageName) || System.currentTimeMillis() - jellyfinCachedAtMs < JELLYFIN_CACHE_TTL_MS) {
+                return@withContext cached
+            }
+        }
         val items = runCatching {
             if (isJellyfinPackage(packageName) && jellyfinUrl.isNotBlank() && jellyfinApiKey.isNotBlank()) {
+                val diskItems = readJellyfinDiskCache(cacheKey)
+                if (diskItems != null) {
+                    jellyfinCachedAtMs = System.currentTimeMillis()
+                    return@runCatching diskItems
+                }
                 val apiItems = queryJellyfinApi(packageName, jellyfinUrl, jellyfinApiKey, jellyfinUserId)
-                if (apiItems.isNotEmpty()) return@runCatching apiItems
+                if (apiItems.isNotEmpty()) {
+                    jellyfinCachedAtMs = System.currentTimeMillis()
+                    writeJellyfinDiskCache(cacheKey, apiItems)
+                    return@runCatching apiItems
+                }
             }
             val watchNext = queryWatchNext(packageName)
             val remaining = MAX_ITEMS - watchNext.size
             val fromTvProvider = watchNext + if (remaining > 0) queryPreview(packageName, remaining) else emptyList()
-            if (fromTvProvider.isNotEmpty()) {
-                fromTvProvider
-            } else if (isJellyfinPackage(packageName)) {
-                queryJellyfinProvider(packageName)
-            } else {
-                emptyList()
+            when {
+                fromTvProvider.isNotEmpty() -> fromTvProvider
+                isJellyfinPackage(packageName) -> queryJellyfinProvider(packageName)
+                tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> tmdb.load(packageName, tmdbApiKey)
+                else -> emptyList()
             }
         }.getOrDefault(emptyList())
         TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
@@ -103,13 +126,14 @@ class TvPreviewRepository(context: Context) {
     }
 
     fun sectionTexts(packageName: String, appLabel: String): Pair<String, String> =
-        if (isJellyfinPackage(packageName)) {
-            appContext.getString(R.string.section_jellyfin_title, appLabel) to
-                appContext.getString(R.string.section_jellyfin_subtitle)
-        } else {
-            appContext.getString(R.string.section_app_title, appLabel) to
-                appContext.getString(R.string.section_app_subtitle)
-        }
+        tmdb.providerFor(packageName)?.let { it.title to it.subtitle }
+            ?: if (isJellyfinPackage(packageName)) {
+                appContext.getString(R.string.section_jellyfin_title, appLabel) to
+                    appContext.getString(R.string.section_jellyfin_subtitle)
+            } else {
+                appContext.getString(R.string.section_app_title, appLabel) to
+                    appContext.getString(R.string.section_app_subtitle)
+            }
 
     private fun limitedQuery(uri: Uri, projection: Array<String>, selection: String, args: Array<String>, sort: String?) =
         resolver.query(
@@ -390,6 +414,27 @@ class TvPreviewRepository(context: Context) {
                 appContext.startActivity(target)
                 return
             }
+            if (uri.scheme == TmdbCatalogRepository.TMDB_SEARCH_SCHEME) {
+                val query = uri.getQueryParameter("q").orEmpty().ifBlank { item.title }
+                val pm = appContext.packageManager
+                val candidates = listOf(
+                    Intent(MediaStore.INTENT_ACTION_MEDIA_SEARCH)
+                        .setPackage(item.packageName)
+                        .putExtra(SearchManager.QUERY, query)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(Intent.ACTION_SEARCH)
+                        .setPackage(item.packageName)
+                        .putExtra(SearchManager.QUERY, query)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                val target = candidates.firstOrNull { it.resolveActivity(pm) != null }
+                    ?: pm.getLeanbackLaunchIntentForPackage(item.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: pm.getLaunchIntentForPackage(item.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: return
+                TvDiagLog.action("launchTmdbItem", "pkg=${item.packageName} query=$query action=${target.action}")
+                appContext.startActivity(target)
+                return
+            }
             val i = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
             if (i.component == null) i.setPackage(item.packageName)
             i.selector = null
@@ -400,8 +445,56 @@ class TvPreviewRepository(context: Context) {
         }
     }
 
+    private fun readJellyfinDiskCache(expectedKey: String): List<PreviewMediaItem>? = runCatching {
+        if (!jellyfinDiskCacheFile.exists()) return null
+        val root = JSONObject(jellyfinDiskCacheFile.readText())
+        if (root.optString("key") != expectedKey) return null
+        val ts = root.optLong("ts", 0L)
+        if (System.currentTimeMillis() - ts > JELLYFIN_CACHE_TTL_MS) return null
+        val arr = root.optJSONArray("items") ?: return null
+        val out = ArrayList<PreviewMediaItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += PreviewMediaItem(
+                id = o.getString("id"),
+                packageName = o.getString("pkg"),
+                title = o.getString("title"),
+                subtitle = o.optString("subtitle", ""),
+                backdropUrl = o.optString("backdrop", ""),
+                posterUrl = o.optString("poster", "").ifBlank { null },
+                deepLinkUri = o.optString("uri", "").takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                playbackProgress = if (o.has("progress")) o.optDouble("progress").toFloat() else null,
+            )
+        }
+        out.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun writeJellyfinDiskCache(cacheKey: String, items: List<PreviewMediaItem>) {
+        runCatching {
+            val arr = JSONArray()
+            for (item in items) {
+                val o = JSONObject()
+                    .put("id", item.id)
+                    .put("pkg", item.packageName)
+                    .put("title", item.title)
+                    .put("subtitle", item.subtitle)
+                    .put("backdrop", item.backdropUrl)
+                    .put("poster", item.posterUrl.orEmpty())
+                    .put("uri", item.deepLinkUri?.toString().orEmpty())
+                item.playbackProgress?.let { o.put("progress", it.toDouble()) }
+                arr.put(o)
+            }
+            val root = JSONObject()
+                .put("key", cacheKey)
+                .put("ts", System.currentTimeMillis())
+                .put("items", arr)
+            jellyfinDiskCacheFile.writeText(root.toString())
+        }
+    }
+
     private companion object {
         const val MAX_ITEMS = 12
+        const val JELLYFIN_CACHE_TTL_MS = 10 * 60 * 1000L // 10 minutos
         const val JELLYFIN_PKG = "org.jellyfin.androidtv"
         const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
         const val JELLYFIN_ITEM_SCHEME = "jellyfin-item"

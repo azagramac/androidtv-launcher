@@ -225,12 +225,14 @@ jobs:
         id: build
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --console=plain --stacktrace \
             -PappVersionName="${VERSION}" \
-            -PrequireReleaseSigning=true
+            -PrequireReleaseSigning=true \
+            -PtmdbApiKey="${TMDB_API_KEY}"
 
       - name: 🔏 Verify APK signature & inspect
         id: asset

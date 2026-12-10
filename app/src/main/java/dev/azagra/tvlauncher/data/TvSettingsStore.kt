@@ -20,6 +20,7 @@ private object Keys {
     val jellyfinUrl = stringPreferencesKey("jellyfin_url")
     val jellyfinApiKey = stringPreferencesKey("jellyfin_api_key")
     val jellyfinUserId = stringPreferencesKey("jellyfin_user_id")
+    val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
 }
 
 private const val SEP = "\n"
@@ -38,6 +39,7 @@ class TvSettingsStore(context: Context) {
             jellyfinUrl = p[Keys.jellyfinUrl].orEmpty(),
             jellyfinApiKey = p[Keys.jellyfinApiKey].orEmpty(),
             jellyfinUserId = p[Keys.jellyfinUserId].orEmpty(),
+            tmdbApiKey = p[Keys.tmdbApiKey].orEmpty(),
         )
     }
 
@@ -75,5 +77,6 @@ class TvSettingsStore(context: Context) {
         it[Keys.jellyfinUrl] = s.jellyfinUrl
         it[Keys.jellyfinApiKey] = s.jellyfinApiKey
         it[Keys.jellyfinUserId] = s.jellyfinUserId
+        it[Keys.tmdbApiKey] = s.tmdbApiKey
     }
 }
