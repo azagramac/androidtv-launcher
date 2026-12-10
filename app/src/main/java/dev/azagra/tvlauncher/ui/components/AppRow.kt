@@ -6,9 +6,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -54,10 +59,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -86,17 +92,38 @@ import kotlinx.coroutines.launch
 
 private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
+private val CardBaseDark = Color(0xFF0B0E11)
 
 /**
- * Capa 3: Tarjeta de aplicación del dock con aura luminosa trasera (radialGradient en drawBehind),
- * escalado spring expresivo y borde reactivo al color dominante de cada icono.
+ * Desplazamiento amortiguado estilo tvOS para filas y cuadrículas: mantiene un margen cómodo
+ * para que las tarjetas entren y salgan con fluidez sin saltos secos.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+internal object TvSmoothBringIntoViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val leadingTarget = containerSize * 0.14f
+        val trailingLimit = containerSize * 0.86f
+        return when {
+            offset < leadingTarget -> offset - leadingTarget
+            offset + size > trailingLimit -> (offset + size) - trailingLimit
+            else -> 0f
+        }
+    }
+}
+
+/**
+ * Componente unificado de tarjeta de aplicación para Inicio y Aplicaciones:
+ *  - Borde luminoso en degradado (primario -> secundario, ej. Jellyfin violeta + cian).
+ *  - Resplandor exterior por capas redondeadas (drawRoundRect) SIN cortes cuadrados y SIN manchar el interior.
+ *  - Escalado spring suave acelerado en graphicsLayer.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AppDockCard(
     app: TvAppInfo,
     style: IconContainerStyle,
-    appColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
@@ -104,7 +131,8 @@ fun AppDockCard(
     isMoving: Boolean = false,
     onAccentColor: Color = TvColors.OnAccent,
 ) {
-    val shape = RoundedCornerShape(style.cornerDp.dp)
+    val cornerDp = style.cornerDp.dp
+    val shape = RoundedCornerShape(cornerDp)
     var isFocused by remember { mutableStateOf(false) }
     var lastLongClickAt by remember { mutableLongStateOf(0L) }
     val active = isFocused || isMoving
@@ -114,15 +142,20 @@ fun AppDockCard(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "dockCardScale",
     )
-    val glowAlpha = animateFloatAsState(
-        targetValue = if (active) 0.48f else 0f,
+    val glowStrength = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
         animationSpec = tween(260),
         label = "dockCardGlow",
     )
-    val luminousBorder = animateColorAsState(
-        targetValue = if (active) lerp(appColor, Color.White, 0.35f) else TvColors.SubtleBorder,
-        animationSpec = tween(300),
-        label = "dockCardBorder",
+    val borderStart = animateColorAsState(
+        targetValue = if (active) lerp(primaryColor, Color.White, 0.28f) else TvColors.SubtleBorder,
+        animationSpec = tween(260),
+        label = "dockBorderStart",
+    )
+    val borderEnd = animateColorAsState(
+        targetValue = if (active) lerp(secondaryColor, Color.White, 0.28f) else TvColors.SubtleBorder,
+        animationSpec = tween(260),
+        label = "dockBorderEnd",
     )
 
     Column(
@@ -138,28 +171,30 @@ fun AppDockCard(
             modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawBehind {
-                    val alpha = glowAlpha.value
-                    if (alpha > 0.01f) {
-                        // Resplandor elíptico que cae completamente a Color.Transparent dentro del área sin cortes rectos.
-                        val spreadX = 28.dp.toPx()
-                        val spreadY = 26.dp.toPx()
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val radiusX = (size.width / 2f) + spreadX
-                        val scaleY = ((size.height / 2f) + spreadY) / radiusX
-                        withTransform({
-                            scale(scaleX = 1f, scaleY = scaleY, pivot = center)
-                        }) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to appColor.copy(alpha = alpha),
-                                    0.52f to appColor.copy(alpha = alpha * 0.48f),
-                                    0.80f to appColor.copy(alpha = alpha * 0.14f),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = radiusX,
-                                ),
-                                radius = radiusX,
-                                center = center,
+                    val g = glowStrength.value
+                    if (g > 0.01f) {
+                        // Halo exterior que sigue la silueta redondeada en 4 capas progresivas (0 blur, 0 cortes rectos).
+                        val baseCorner = cornerDp.toPx()
+                        val brush = Brush.linearGradient(
+                            colors = listOf(primaryColor, secondaryColor),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        )
+                        val layers = arrayOf(
+                            4f to 0.28f,
+                            9f to 0.16f,
+                            15f to 0.08f,
+                            21f to 0.03f,
+                        )
+                        for ((expandDp, layerAlpha) in layers) {
+                            val pad = expandDp.dp.toPx()
+                            val r = baseCorner + pad * 0.55f
+                            drawRoundRect(
+                                brush = brush,
+                                topLeft = Offset(-pad, -pad),
+                                size = Size(size.width + pad * 2f, size.height + pad * 2f),
+                                cornerRadius = CornerRadius(r, r),
+                                alpha = g * layerAlpha,
                             )
                         }
                     }
@@ -195,18 +230,25 @@ fun AppDockCard(
                         }
                     },
                 shape = ClickableSurfaceDefaults.shape(shape),
+                // Fondo opaco oscuro para impedir que el aura trasera aclare o manche el interior de la tarjeta.
                 colors = ClickableSurfaceDefaults.colors(
-                    containerColor = TvColors.Surface2,
-                    focusedContainerColor = TvColors.Surface3,
+                    containerColor = CardBaseDark,
+                    focusedContainerColor = CardBaseDark,
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                 border = ClickableSurfaceDefaults.border(
                     border = Border(
-                        BorderStroke(if (active) 2.5.dp else 1.dp, luminousBorder.value),
+                        BorderStroke(
+                            width = if (active) 2.5.dp else 1.dp,
+                            brush = Brush.linearGradient(listOf(borderStart.value, borderEnd.value)),
+                        ),
                         shape = shape,
                     ),
                     focusedBorder = Border(
-                        BorderStroke(2.5.dp, luminousBorder.value),
+                        BorderStroke(
+                            width = 2.5.dp,
+                            brush = Brush.linearGradient(listOf(borderStart.value, borderEnd.value)),
+                        ),
                         shape = shape,
                     ),
                 ),
@@ -251,7 +293,7 @@ fun AppDockCard(
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(appColor)
+                                    .background(primaryColor)
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -285,11 +327,12 @@ fun AppDockCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppDock(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
-    colorCache: Map<String, Color>,
+    colorCache: Map<String, Pair<Color, Color>>,
     firstItemFocus: FocusRequester,
     upFocus: FocusRequester?,
     homeTick: Int,
@@ -310,7 +353,7 @@ fun AppDock(
 
     LaunchedEffect(homeTick) {
         if (homeTick > 0 && apps.isNotEmpty() && movingPackage == null) {
-            listState.scrollToItem(0)
+            listState.animateScrollToItem(0)
             withFrameNanos { }
             val firstKey = apps.first().key
             lastFocusedKey = firstKey
@@ -335,13 +378,8 @@ fun AppDock(
         val targetKey = apps[targetIdx].key
         TvDiagLog.focus("dockFocusIndex", "targetIdx=$targetIdx pkg=${apps[targetIdx].packageName}")
         scope.launch {
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
-            if (!visible) {
-                listState.animateScrollToItem(maxOf(0, targetIdx - 1))
-                withFrameNanos { }
-            }
             if (runCatching { requesters[targetKey]?.requestFocus() }.isFailure) {
-                listState.scrollToItem(targetIdx)
+                listState.animateScrollToItem(maxOf(0, targetIdx - 1))
                 withFrameNanos { }
                 val res = runCatching { requesters[targetKey]?.requestFocus() }
                 TvDiagLog.focus("dockFocusFallback", "targetIdx=$targetIdx ok=${res.isSuccess}")
@@ -349,111 +387,123 @@ fun AppDock(
         }
     }
 
-    LazyRow(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
-            val itemRequester = remember(app.key) {
-                requesters.getOrPut(app.key) { FocusRequester() }
-            }
-            val isMoving = app.packageName == movingPackage
-            val attachDockFocus = if (lastFocusedKey != null) app.key == lastFocusedKey else index == 0
-            val appColor = colorCache[app.packageName] ?: Color(app.accentColor)
-
-            val baseMod = Modifier
-                .focusRequester(itemRequester)
-                .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
-                .then(if (upFocus != null && !isMoving) Modifier.focusProperties { up = upFocus } else Modifier)
-                .onPreviewKeyEvent { e ->
-                    if (isMoving) {
-                        when {
-                            e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft -> {
-                                onMove(app.packageName, -1)
-                                true
-                            }
-                            e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight -> {
-                                onMove(app.packageName, +1)
-                                true
-                            }
-                            e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
-                                true
-                            }
-                            e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.Back) -> {
-                                onStopMoving()
-                                true
-                            }
-                            else -> false
-                        }
-                    } else if (e.type == KeyEventType.KeyDown) {
-                        when (e.key) {
-                            Key.DirectionLeft -> {
-                                if (index > 0) focusIndex(index - 1)
-                                true
-                            }
-                            Key.DirectionRight -> {
-                                if (index < apps.lastIndex) focusIndex(index + 1)
-                                true
-                            }
-                            Key.Back -> {
-                                onBackAtHome()
-                                true
-                            }
-                            else -> false
-                        }
-                    } else {
-                        false
-                    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
+        LazyRow(
+            state = listState,
+            modifier = modifier,
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            itemsIndexed(apps, key = { _, a -> a.key }) { index, app ->
+                val itemRequester = remember(app.key) {
+                    requesters.getOrPut(app.key) { FocusRequester() }
                 }
+                val isMoving = app.packageName == movingPackage
+                val attachDockFocus = if (lastFocusedKey != null) app.key == lastFocusedKey else index == 0
+                val (primary, secondary) = colorCache[app.packageName]
+                    ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
 
-            AppDockCard(
-                app = app,
-                style = style,
-                appColor = appColor,
-                onFocused = {
-                    lastFocusedKey = it.key
-                    onFocused(it)
-                },
-                onClick = { if (isMoving) onStopMoving() else onClick(it) },
-                onMenu = { if (!isMoving) onMenu(it) },
-                modifier = baseMod,
-                isMoving = isMoving,
-                onAccentColor = onAccentColor,
-            )
+                val baseMod = Modifier
+                    .focusRequester(itemRequester)
+                    .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
+                    .then(if (upFocus != null && !isMoving) Modifier.focusProperties { up = upFocus } else Modifier)
+                    .onPreviewKeyEvent { e ->
+                        if (isMoving) {
+                            when {
+                                e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft -> {
+                                    onMove(app.packageName, -1)
+                                    true
+                                }
+                                e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight -> {
+                                    onMove(app.packageName, +1)
+                                    true
+                                }
+                                e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                                    true
+                                }
+                                e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.Back) -> {
+                                    onStopMoving()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else if (e.type == KeyEventType.KeyDown) {
+                            when (e.key) {
+                                Key.DirectionLeft -> {
+                                    if (index > 0) focusIndex(index - 1)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (index < apps.lastIndex) focusIndex(index + 1)
+                                    true
+                                }
+                                Key.Back -> {
+                                    onBackAtHome()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+
+                AppDockCard(
+                    app = app,
+                    style = style,
+                    primaryColor = primary,
+                    secondaryColor = secondary,
+                    onFocused = {
+                        lastFocusedKey = it.key
+                        onFocused(it)
+                    },
+                    onClick = { if (isMoving) onStopMoving() else onClick(it) },
+                    onMenu = { if (!isMoving) onMenu(it) },
+                    modifier = baseMod,
+                    isMoving = isMoving,
+                    onAccentColor = onAccentColor,
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppGrid(
     apps: List<TvAppInfo>,
     style: IconContainerStyle,
-    colorCache: Map<String, Color>,
+    colorCache: Map<String, Pair<Color, Color>>,
     firstItemFocus: FocusRequester,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(CARD_WIDTH),
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 18.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        items(apps, key = { it.key }) { app ->
-            AppDockCard(
-                app = app,
-                style = style,
-                appColor = colorCache[app.packageName] ?: Color(app.accentColor),
-                onFocused = onFocused,
-                onClick = onClick,
-                onMenu = onMenu,
-                modifier = if (app === apps.first()) Modifier.focusRequester(firstItemFocus) else Modifier,
-            )
+    val gridState = rememberLazyGridState()
+    CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(CARD_WIDTH),
+            modifier = modifier,
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 32.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            items(apps, key = { it.key }) { app ->
+                val (primary, secondary) = colorCache[app.packageName]
+                    ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
+                AppDockCard(
+                    app = app,
+                    style = style,
+                    primaryColor = primary,
+                    secondaryColor = secondary,
+                    onFocused = onFocused,
+                    onClick = onClick,
+                    onMenu = onMenu,
+                    modifier = if (app === apps.first()) Modifier.focusRequester(firstItemFocus) else Modifier,
+                )
+            }
         }
     }
 }

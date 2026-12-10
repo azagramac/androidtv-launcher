@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -177,8 +178,9 @@ class TvPreviewRepository(context: Context) {
     }
 
     /**
-     * Consulta directa al servidor local Jellyfin (/Users/{userId}/Items/Latest?Limit=12&Fields=PrimaryImageAspectRatio,Overview,ProductionYear,Genres).
-     * Si no se indica userId, autodetecta el primer usuario desde /Users.
+     * Consulta directa al servidor local Jellyfin (/Users/{userId}/Items ordenados por DateCreated DESC,
+     * filtrando estrictamente Movie y Series para evitar MusicAlbums).
+     * Si no se indica userId, autodetecta el primer usuario desde /Users (o /Users/Public).
      */
     private fun queryJellyfinApi(
         pkg: String,
@@ -188,9 +190,12 @@ class TvPreviewRepository(context: Context) {
     ): List<PreviewMediaItem> {
         val base = rawUrl.trim().trimEnd('/')
         val userId = configuredUserId.trim().ifBlank { resolveFirstJellyfinUser(base, apiKey) } ?: return emptyList()
-        val endpoint = "$base/Users/$userId/Items/Latest?Limit=$MAX_ITEMS&Fields=PrimaryImageAspectRatio,Overview,ProductionYear,Genres"
+        val endpoint = "$base/Users/$userId/Items" +
+            "?SortBy=DateCreated&SortOrder=Descending&Recursive=true" +
+            "&IncludeItemTypes=Movie,Series&Limit=$MAX_ITEMS" +
+            "&Fields=PrimaryImageAspectRatio,Overview,ProductionYear,Genres"
         val body = httpGetJson(endpoint, apiKey) ?: return emptyList()
-        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+        val arr = runCatching { JSONObject(body).optJSONArray("Items") }.getOrNull() ?: return emptyList()
         val out = ArrayList<PreviewMediaItem>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -246,7 +251,7 @@ class TvPreviewRepository(context: Context) {
     }
 
     private fun resolveFirstJellyfinUser(base: String, apiKey: String): String? {
-        val body = httpGetJson("$base/Users", apiKey) ?: return null
+        val body = httpGetJson("$base/Users", apiKey) ?: httpGetJson("$base/Users/Public", apiKey) ?: return null
         val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
         return (0 until arr.length()).firstNotNullOfOrNull { idx ->
             arr.optJSONObject(idx)?.optString("Id")?.takeIf { it.isNotBlank() }
@@ -259,7 +264,7 @@ class TvPreviewRepository(context: Context) {
             readTimeout = 4_000
             requestMethod = "GET"
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Emby-Token", apiKey)
+            setRequestProperty("Authorization", "MediaBrowser Token=\"$apiKey\"")
         }
         try {
             if (conn.responseCode in 200..299) {

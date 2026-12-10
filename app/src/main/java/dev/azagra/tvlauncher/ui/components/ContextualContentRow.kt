@@ -11,7 +11,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +70,7 @@ private val CAROUSEL_CARD_HEIGHT = 112.dp
  * Capa 2: Encabezado dinámico animado + carrusel horizontal 16:9 de novedades por aplicación.
  * Sin botón "Abrir aplicación": si la app es AmbientBrandOnly, deja respirar el fondo ambiental.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContextualContentRow(
     state: AppHomePreviewState?,
@@ -122,21 +126,23 @@ fun ContextualContentRow(
             }
         }
 
-        // Carrusel horizontal 16:9 con navegación D-Pad bidireccional hacia/desde el dock.
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
-                MediaPreviewCard(
-                    item = item,
-                    accentColor = accentColor,
-                    upFocus = upFocus,
-                    downFocus = downFocus,
-                    onFocused = { onItemFocused(item) },
-                    onClick = { onItemClick(item) },
-                    modifier = if (index == 0) Modifier.focusRequester(carouselFocus) else Modifier,
-                )
+        // Carrusel horizontal 16:9 con desplazamiento amortiguado estilo tvOS y navegación bidireccional.
+        CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
+                    MediaPreviewCard(
+                        item = item,
+                        accentColor = accentColor,
+                        upFocus = upFocus,
+                        downFocus = downFocus,
+                        onFocused = { onItemFocused(item) },
+                        onClick = { onItemClick(item) },
+                        modifier = if (index == 0) Modifier.focusRequester(carouselFocus) else Modifier,
+                    )
+                }
             }
         }
     }

@@ -48,7 +48,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
 
     private val iconCache = LruCache<String, ImageBitmap>(160)
     private val bannerCache = LruCache<String, ImageBitmap>(160)
-    private val accentCache = LruCache<String, Int>(160)
+    private val accentCache = LruCache<String, Pair<Int, Int>>(160)
     private val noBanner = HashSet<String>()
 
     @Volatile private var showNonTv = false
@@ -126,6 +126,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             .map { ri ->
                 val ai = ri.activityInfo
                 val key = "${ai.packageName}/${ai.name}"
+                val (primaryAccent, secondaryAccent) = extractAccentPairSync(ai.packageName)
                 TvAppInfo(
                     packageName = ai.packageName,
                     activityName = ai.name,
@@ -133,7 +134,8 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
                     isTvApp = key in tvKeys,
                     icon = loadIcon(ri, key),
                     banner = loadBannerSync(ri, ai.packageName),
-                    accentColor = extractAccentSync(ai.packageName),
+                    accentColor = primaryAccent,
+                    accentSecondaryColor = secondaryAccent,
                 )
             }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -154,41 +156,39 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         return out
     }
 
-    /** Color dominante vibrante (48x48 + Palette + fallbacks de marca para iconos blancos/neutros), cacheado. */
-    private fun extractAccentSync(packageName: String): Int {
+    /** Par de colores vibrantes (primario, secundario) para bordes y auras en gradiente (p. ej. Jellyfin violeta + cian). */
+    private fun extractAccentPairSync(packageName: String): Pair<Int, Int> {
         accentCache.get(packageName)?.let { return it }
-        val known = KNOWN_BRAND_COLORS[packageName]
-        val color = known ?: runCatching {
+        val known = KNOWN_BRAND_COLOR_PAIRS[packageName]
+        val pair = known ?: runCatching {
             val drawable = runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
                 ?: pm.getApplicationIcon(packageName)
             val small = drawable.toBitmap(48, 48)
             val p = Palette.from(small).maximumColorCount(12).generate()
             small.recycle()
-            pickVibrantColor(p)
-        }.getOrNull() ?: DEFAULT_ACCENT
-        accentCache.put(packageName, color)
-        return color
+            pickVibrantPair(p)
+        }.getOrNull() ?: (DEFAULT_ACCENT to DEFAULT_ACCENT)
+        accentCache.put(packageName, pair)
+        return pair
     }
 
-    private fun pickVibrantColor(palette: Palette): Int? {
-        val candidates = listOfNotNull(
+    private fun pickVibrantPair(palette: Palette): Pair<Int, Int>? {
+        val good = listOfNotNull(
             palette.vibrantSwatch,
             palette.lightVibrantSwatch,
             palette.darkVibrantSwatch,
             palette.dominantSwatch,
-        )
-        for (swatch in candidates) {
-            val hsl = swatch.hsl
-            // Evitar colores casi grises (saturación baja) o casi negros/blancos.
-            if (hsl[1] >= 0.25f && hsl[2] in 0.18f..0.85f) {
-                return swatch.rgb
-            }
+        ).filter { s ->
+            val hsl = s.hsl
+            hsl[1] >= 0.25f && hsl[2] in 0.18f..0.85f
         }
-        return palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb
+        val primary = good.firstOrNull()?.rgb ?: palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb ?: return null
+        val secondary = good.drop(1).firstOrNull { it.rgb != primary }?.rgb ?: primary
+        return primary to secondary
     }
 
     suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
-        extractAccentSync(packageName)
+        extractAccentPairSync(packageName).first
     }
 
     private fun loadBannerSync(ri: ResolveInfo, packageName: String): ImageBitmap? {
@@ -285,22 +285,22 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         const val BANNER_H = 270
         const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
 
-        // Colores vibrantes de marca para apps cuyos iconos son mayoritariamente blancos/monocromáticos.
-        val KNOWN_BRAND_COLORS = mapOf(
-            "com.google.android.youtube.tv" to 0xFFFF2A2A.toInt(),
-            "com.google.android.youtube" to 0xFFFF2A2A.toInt(),
-            "com.amazon.amazonvideo.livingroom" to 0xFF00A8E1.toInt(),
-            "com.disney.disneyplus" to 0xFF00D2D3.toInt(),
-            "org.jellyfin.androidtv" to 0xFFAA5CC3.toInt(),
-            "org.jellyfin.androidtv.debug" to 0xFFAA5CC3.toInt(),
-            "com.android.vending" to 0xFF34A853.toInt(),
-            "com.google.android.play.games" to 0xFF00C853.toInt(),
-            "com.netflix.ninja" to 0xFFE50914.toInt(),
-            "com.wbd.stream" to 0xFF2B6CFF.toInt(),
-            "com.spotify.tv.android" to 0xFF1DB954.toInt(),
-            "com.plexapp.android" to 0xFFE5A00D.toInt(),
-            "org.xbmc.kodi" to 0xFF17B2E7.toInt(),
-            "tv.twitch.android.app" to 0xFF9146FF.toInt(),
+        // Pares de colores vibrantes de marca (primario -> secundario) para bordes y halos en gradiente.
+        val KNOWN_BRAND_COLOR_PAIRS = mapOf(
+            "org.jellyfin.androidtv" to (0xFF9D4EDD.toInt() to 0xFF00B4D8.toInt()),
+            "org.jellyfin.androidtv.debug" to (0xFF9D4EDD.toInt() to 0xFF00B4D8.toInt()),
+            "com.disney.disneyplus" to (0xFF00D2D3.toInt() to 0xFF1CE783.toInt()),
+            "com.amazon.amazonvideo.livingroom" to (0xFF00A8E1.toInt() to 0xFF38BDF8.toInt()),
+            "com.google.android.youtube.tv" to (0xFFFF2A2A.toInt() to 0xFFFF6B6B.toInt()),
+            "com.google.android.youtube" to (0xFFFF2A2A.toInt() to 0xFFFF6B6B.toInt()),
+            "com.android.vending" to (0xFF34A853.toInt() to 0xFF4285F4.toInt()),
+            "com.google.android.play.games" to (0xFF00C853.toInt() to 0xFF69F0AE.toInt()),
+            "com.netflix.ninja" to (0xFFE50914.toInt() to 0xFFFF4D4D.toInt()),
+            "com.wbd.stream" to (0xFF2B6CFF.toInt() to 0xFF7C3AED.toInt()),
+            "com.spotify.tv.android" to (0xFF1DB954.toInt() to 0xFF4ADE80.toInt()),
+            "com.plexapp.android" to (0xFFE5A00D.toInt() to 0xFFFDE047.toInt()),
+            "org.xbmc.kodi" to (0xFF17B2E7.toInt() to 0xFF38BDF8.toInt()),
+            "tv.twitch.android.app" to (0xFF9146FF.toInt() to 0xFFC084FC.toInt()),
         )
     }
 }

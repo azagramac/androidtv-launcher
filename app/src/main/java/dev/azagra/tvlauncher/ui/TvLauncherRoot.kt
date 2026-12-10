@@ -64,12 +64,12 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val drawerFocus = remember { FocusRequester() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
 
-    // Caché O(1) de colores dominantes por packageName para respuesta instantánea (0 ms) del aura en el dock.
-    val appColorCache = remember { mutableStateMapOf<String, Color>() }
+    // Caché O(1) de pares de colores dominantes (primario -> secundario) por packageName para respuesta instantánea (0 ms).
+    val appColorCache = remember { mutableStateMapOf<String, Pair<Color, Color>>() }
     LaunchedEffect(state.apps) {
         state.apps.forEach { app ->
             if (app.packageName !in appColorCache) {
-                appColorCache[app.packageName] = Color(app.accentColor)
+                appColorCache[app.packageName] = Color(app.accentColor) to Color(app.accentSecondaryColor)
             }
         }
     }

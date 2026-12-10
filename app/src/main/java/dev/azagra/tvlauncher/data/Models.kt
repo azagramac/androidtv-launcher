@@ -21,6 +21,7 @@ data class TvAppInfo(
     val icon: ImageBitmap?,
     val banner: ImageBitmap? = null,
     val accentColor: Int = DEFAULT_APP_ACCENT,
+    val accentSecondaryColor: Int = DEFAULT_APP_ACCENT,
 ) {
     val key: String get() = "$packageName/$activityName"
 
