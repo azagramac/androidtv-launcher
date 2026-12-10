@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.azagra.tvlauncher"
-        minSdk = 30
+        minSdk = 34
         targetSdk = 34
         versionCode = 1
         versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"

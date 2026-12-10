@@ -2,7 +2,7 @@
 
 Launcher para Android TV en Jetpack Compose + Material 3 Expressive, calibrado para Amlogic S905X4-K / Mali-G31 MP2 (4K@60 Hz). Distribución por *sideload* / ADB.
 
-- `applicationId`: `dev.azagra.tvlauncher` · `minSdk 30` · `targetSdk 34` · `compileSdk 35`
+- `applicationId`: `dev.azagra.tvlauncher` · `minSdk 34` · `targetSdk 34` · `compileSdk 37.1`
 - Kotlin 2.4.21, AGP 9.5.0, Gradle 9.8.2, Compose BOM 2026.11.01, M3 1.5.0, TV Material 1.1.0, Coil 3.7.0
 - Informe de reutilización: [AUDIT_REPORT.md](AUDIT_REPORT.md)
 
