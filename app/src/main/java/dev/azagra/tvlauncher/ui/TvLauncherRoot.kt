@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.TvLauncherUiState
 import dev.azagra.tvlauncher.TvLauncherViewModel
 import dev.azagra.tvlauncher.data.NavTab
@@ -106,6 +107,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
 
     // Como launcher, "Atrás" nunca cierra la actividad: sale de modo mover o vuelve a Inicio.
     BackHandler {
+        TvDiagLog.nav("backPressed", "tab=${state.tab} moving=${state.movingPackage}")
         when {
             state.movingPackage != null -> viewModel.stopMoving()
             state.tab != NavTab.HOME -> viewModel.selectTab(NavTab.HOME)

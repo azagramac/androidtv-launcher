@@ -2,6 +2,7 @@ package dev.azagra.tvlauncher
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TvDiagLog.lifecycle("onCreate", "savedState=${savedInstanceState != null} action=${intent?.action}")
         enableEdgeToEdge()
         container = (application as TvLauncherApp).container
         setContent {
@@ -30,19 +32,48 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        TvDiagLog.lifecycle("onStart")
         container.apps.setUiVisible(true)
         container.previews.setUiVisible(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        TvDiagLog.lifecycle("onResume")
+    }
+
+    override fun onPause() {
+        TvDiagLog.lifecycle("onPause")
+        super.onPause()
+    }
+
     override fun onStop() {
+        TvDiagLog.lifecycle("onStop")
         container.apps.setUiVisible(false)
         container.previews.setUiVisible(false)
         super.onStop()
     }
 
+    override fun onDestroy() {
+        TvDiagLog.lifecycle("onDestroy", "isFinishing=$isFinishing")
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        TvDiagLog.lifecycle("onWindowFocusChanged", "hasFocus=$hasFocus")
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        TvDiagLog.lifecycle("onNewIntent", "action=${intent.action} categories=${intent.categories}")
         // Pulsar HOME con el launcher ya abierto: volver a Inicio y reiniciar el foco.
         if (intent.action == Intent.ACTION_MAIN) viewModel.goHome()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val consumed = super.dispatchKeyEvent(event)
+        TvDiagLog.key(event, consumed)
+        return consumed
     }
 }

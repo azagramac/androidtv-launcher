@@ -146,38 +146,64 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- Navegación / foco ---
-    fun selectTab(tab: NavTab) = local.update {
-        it.copy(
-            tab = tab,
-            movingPackage = null,
-            developerOptionsAvailable = if (tab == NavTab.SETTINGS) appsRepo.isDeveloperOptionsAvailable() else it.developerOptionsAvailable,
-        )
+    fun selectTab(tab: NavTab) {
+        val devAvail = if (tab == NavTab.SETTINGS) appsRepo.isDeveloperOptionsAvailable() else local.value.developerOptionsAvailable
+        TvDiagLog.nav("selectTab", "from=${local.value.tab} to=$tab devOptions=$devAvail")
+        local.update {
+            it.copy(
+                tab = tab,
+                movingPackage = null,
+                developerOptionsAvailable = devAvail,
+            )
+        }
     }
 
-    fun goHome() = local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
-    fun onAppFocused(app: TvAppInfo) { focusedPackage.value = app.packageName }
+    fun goHome() {
+        TvDiagLog.nav("goHome", "from=${local.value.tab} moving=${local.value.movingPackage}")
+        local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
+    }
+
+    fun onAppFocused(app: TvAppInfo) {
+        if (focusedPackage.value != app.packageName) {
+            TvDiagLog.focus("appFocused", "pkg=${app.packageName} label=${app.label}")
+        }
+        focusedPackage.value = app.packageName
+    }
+
     fun clearMessage() = local.update { it.copy(message = null) }
 
     // --- Modo mover (reordenar directamente con D-Pad como el launcher oficial) ---
-    fun startMoving(app: TvAppInfo) = local.update {
-        it.copy(tab = NavTab.HOME, movingPackage = app.packageName)
+    fun startMoving(app: TvAppInfo) {
+        TvDiagLog.action("startMoving", "pkg=${app.packageName} label=${app.label}")
+        local.update { it.copy(tab = NavTab.HOME, movingPackage = app.packageName) }
     }
 
-    fun stopMoving() = local.update { it.copy(movingPackage = null) }
+    fun stopMoving() {
+        TvDiagLog.action("stopMoving", "pkg=${local.value.movingPackage}")
+        local.update { it.copy(movingPackage = null) }
+    }
 
     fun moveApp(packageName: String, delta: Int) {
         val s = state.value
         val pinnedPkgs = s.pinned.mapTo(HashSet()) { it.packageName }
         val visibleOrder = (s.pinned + s.apps.filter { it.packageName !in pinnedPkgs }).map { it.packageName }
+        val idx = visibleOrder.indexOf(packageName)
+        TvDiagLog.action("moveApp", "pkg=$packageName delta=$delta idx=$idx size=${visibleOrder.size}")
         viewModelScope.launch { settingsStore.moveInOrder(packageName, delta, visibleOrder) }
     }
 
     // --- Acciones sobre apps ---
     fun launchApp(app: TvAppInfo) = appsRepo.launchApp(app)
-    fun launchPreview(item: TvPreviewItem) = previews.launch(item)
+    fun launchPreview(item: TvPreviewItem) {
+        TvDiagLog.action("launchPreview", "pkg=${item.packageName} id=${item.id} title=${item.title}")
+        previews.launch(item)
+    }
     fun openAppInfo(app: TvAppInfo) = appsRepo.openAppInfo(app.packageName)
     fun uninstallApp(app: TvAppInfo) = appsRepo.uninstall(app.packageName)
-    fun togglePin(app: TvAppInfo) { viewModelScope.launch { settingsStore.togglePin(app.packageName) } }
+    fun togglePin(app: TvAppInfo) {
+        TvDiagLog.action("togglePin", "pkg=${app.packageName}")
+        viewModelScope.launch { settingsStore.togglePin(app.packageName) }
+    }
 
     // --- Ajustes del sistema (Intents reales con fallback seguro) ---
     fun openSystemSettings() = appsRepo.openSystemSettings(Settings.ACTION_SETTINGS)
@@ -208,11 +234,19 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     fun cycleIconStyle() {
         val values = IconContainerStyle.entries
         val next = values[(state.value.settings.iconStyle.ordinal + 1) % values.size]
+        TvDiagLog.settings("cycleIconStyle", "next=$next")
         viewModelScope.launch { settingsStore.setIconStyle(next) }
     }
 
-    fun setShowContentPreview(v: Boolean) { viewModelScope.launch { settingsStore.setShowContentPreview(v) } }
-    fun setShowNonTvApps(v: Boolean) { viewModelScope.launch { settingsStore.setShowNonTvApps(v) } }
+    fun setShowContentPreview(v: Boolean) {
+        TvDiagLog.settings("setShowContentPreview", "value=$v")
+        viewModelScope.launch { settingsStore.setShowContentPreview(v) }
+    }
+
+    fun setShowNonTvApps(v: Boolean) {
+        TvDiagLog.settings("setShowNonTvApps", "value=$v")
+        viewModelScope.launch { settingsStore.setShowNonTvApps(v) }
+    }
 
     fun exportBackup() {
         viewModelScope.launch {

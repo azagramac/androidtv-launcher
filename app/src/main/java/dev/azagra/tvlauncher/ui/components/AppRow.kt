@@ -66,6 +66,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.theme.TvColors
@@ -101,13 +102,18 @@ fun AppCard(
     ) {
         Surface(
             onClick = {
+                val elapsed = SystemClock.uptimeMillis() - lastLongClickAt
                 // Evita que el KeyUp de una pulsación larga lance la app inmediatamente.
-                if (SystemClock.uptimeMillis() - lastLongClickAt > 500L) {
+                if (elapsed > 500L) {
+                    TvDiagLog.action("cardClick", "pkg=${app.packageName}")
                     onClick(app)
+                } else {
+                    TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
                 }
             },
             onLongClick = {
                 lastLongClickAt = SystemClock.uptimeMillis()
+                TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
                 onMenu(app)
             },
             modifier = modifier
@@ -245,6 +251,7 @@ fun AppDock(
     fun focusIndex(targetIdx: Int) {
         if (targetIdx !in apps.indices) return
         val targetKey = apps[targetIdx].key
+        TvDiagLog.focus("dockFocusIndex", "targetIdx=$targetIdx pkg=${apps[targetIdx].packageName}")
         scope.launch {
             val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
             if (!visible) {
@@ -254,7 +261,8 @@ fun AppDock(
             if (runCatching { requesters[targetKey]?.requestFocus() }.isFailure) {
                 listState.scrollToItem(targetIdx)
                 withFrameNanos { }
-                runCatching { requesters[targetKey]?.requestFocus() }
+                val res = runCatching { requesters[targetKey]?.requestFocus() }
+                TvDiagLog.focus("dockFocusFallback", "targetIdx=$targetIdx ok=${res.isSuccess}")
             }
         }
     }
@@ -371,12 +379,21 @@ fun AppActionDialog(
     val first = remember { FocusRequester() }
     // Guarda contra KeyUp residual al soltar el botón tras la pulsación larga que abrió el diálogo.
     val openedAt = remember { SystemClock.uptimeMillis() }
-    fun safeAction(block: () -> Unit) {
-        if (SystemClock.uptimeMillis() - openedAt > 350L) block()
+    fun safeAction(name: String, block: () -> Unit) {
+        val elapsed = SystemClock.uptimeMillis() - openedAt
+        if (elapsed > 350L) {
+            TvDiagLog.action("dialogAction", "action=$name pkg=${app.packageName}")
+            block()
+        } else {
+            TvDiagLog.action("dialogActionSuppressed", "action=$name pkg=${app.packageName} elapsedMs=$elapsed")
+        }
     }
 
     val shape = RoundedCornerShape(28.dp)
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = {
+        TvDiagLog.action("dialogDismiss", "pkg=${app.packageName}")
+        onDismiss()
+    }) {
         Column(
             modifier = Modifier
                 .width(340.dp)
@@ -397,37 +414,38 @@ fun AppActionDialog(
             ActionRow(
                 icon = Icons.Rounded.OpenWith,
                 text = stringResource(R.string.action_move),
-                onClick = { safeAction { onDismiss(); onStartMove() } },
+                onClick = { safeAction("move") { onDismiss(); onStartMove() } },
                 modifier = Modifier.focusRequester(first),
                 accentColor = accentColor,
             )
             ActionRow(
                 icon = Icons.Rounded.PlayArrow,
                 text = stringResource(R.string.action_open),
-                onClick = { safeAction { onDismiss(); onOpen() } },
+                onClick = { safeAction("open") { onDismiss(); onOpen() } },
                 accentColor = accentColor,
             )
             ActionRow(
                 icon = Icons.Rounded.PushPin,
                 text = stringResource(if (pinned) R.string.action_unpin else R.string.action_pin),
-                onClick = { safeAction { onTogglePin(); onDismiss() } },
+                onClick = { safeAction("togglePin") { onTogglePin(); onDismiss() } },
                 accentColor = accentColor,
             )
             ActionRow(
                 icon = Icons.Rounded.Info,
                 text = stringResource(R.string.action_app_info),
-                onClick = { safeAction { onDismiss(); onInfo() } },
+                onClick = { safeAction("appInfo") { onDismiss(); onInfo() } },
                 accentColor = accentColor,
             )
             ActionRow(
                 icon = Icons.Rounded.Delete,
                 text = stringResource(R.string.action_uninstall),
-                onClick = { safeAction { onDismiss(); onUninstall() } },
+                onClick = { safeAction("uninstall") { onDismiss(); onUninstall() } },
                 accentColor = accentColor,
             )
         }
     }
     LaunchedEffect(Unit) {
+        TvDiagLog.action("dialogOpen", "pkg=${app.packageName}")
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }

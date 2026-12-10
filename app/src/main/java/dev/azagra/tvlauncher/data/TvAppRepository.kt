@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
+import dev.azagra.tvlauncher.TvDiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -210,19 +211,22 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             .addCategory(if (app.isTvApp) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
             .setComponent(ComponentName(app.packageName, app.activityName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("launchApp", "pkg=${app.packageName} act=${app.activityName} tv=${app.isTvApp} ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
     fun openAppInfo(packageName: String) {
         val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("openAppInfo", "pkg=$packageName ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
     fun uninstall(packageName: String) {
         val i = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("uninstall", "pkg=$packageName ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
     fun isDeveloperOptionsAvailable(): Boolean = runCatching {
@@ -239,8 +243,13 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         val candidates = actions.toList() + Settings.ACTION_SETTINGS
         for (action in candidates) {
             val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (intent.resolveActivity(pm) != null) {
-                if (runCatching { appContext.startActivity(intent) }.isSuccess) return
+            val resolved = intent.resolveActivity(pm)
+            if (resolved != null) {
+                val res = runCatching { appContext.startActivity(intent) }
+                TvDiagLog.settings("openSystemSettings", "action=$action resolved=$resolved ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
+                if (res.isSuccess) return
+            } else {
+                TvDiagLog.settings("openSystemSettings", "action=$action resolved=null (skip)")
             }
         }
     }
