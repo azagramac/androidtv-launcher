@@ -125,41 +125,55 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): Image
     val c = AndroidCanvas(bmp)
     val cx = w / 2f
     val cy = h / 2f
-    val rX = w * 0.48f
-    val scaleY = (h * 0.48f) / rX
 
     fun withA(argb: Int, a: Float): Int = (argb and 0x00FFFFFF) or (((a * 255f).toInt().coerceIn(0, 255)) shl 24)
 
     c.save()
-    c.scale(1f, scaleY, cx, cy)
-    val leftX = w * 0.36f
-    val leftY = cy - (h * 0.04f) / scaleY
-    val pPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
-        shader = AndroidRadialGradient(
-            leftX,
-            leftY,
-            rX,
-            intArrayOf(withA(pArgb, 0.44f), withA(pArgb, 0.22f), withA(pArgb, 0.05f), 0x00000000),
-            floatArrayOf(0f, 0.48f, 0.80f, 1f),
-            AndroidShader.TileMode.CLAMP,
-        )
-    }
-    c.drawCircle(leftX, leftY, rX, pPaint)
-
     if (sArgb != pArgb) {
-        val rightX = w * 0.64f
-        val rightY = cy + (h * 0.04f) / scaleY
-        val sPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+        // Dos focos 100% simétricos (40% / 60%) cuyo radio (40%) se disuelve a 0x00000000 exactamente en el borde.
+        val rX = w * 0.40f
+        val scaleY = (h * 0.48f) / rX
+        c.scale(1f, scaleY, cx, cy)
+        val leftX = w * 0.40f
+        val rightX = w * 0.60f
+        val pPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
             shader = AndroidRadialGradient(
-                rightX,
-                rightY,
+                leftX,
+                cy,
                 rX,
-                intArrayOf(withA(sArgb, 0.40f), withA(sArgb, 0.20f), withA(sArgb, 0.05f), 0x00000000),
-                floatArrayOf(0f, 0.48f, 0.80f, 1f),
+                intArrayOf(withA(pArgb, 0.46f), withA(pArgb, 0.24f), withA(pArgb, 0.06f), 0x00000000),
+                floatArrayOf(0f, 0.50f, 0.80f, 1f),
                 AndroidShader.TileMode.CLAMP,
             )
         }
-        c.drawCircle(rightX, rightY, rX, sPaint)
+        val sPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+            shader = AndroidRadialGradient(
+                rightX,
+                cy,
+                rX,
+                intArrayOf(withA(sArgb, 0.46f), withA(sArgb, 0.24f), withA(sArgb, 0.06f), 0x00000000),
+                floatArrayOf(0f, 0.50f, 0.80f, 1f),
+                AndroidShader.TileMode.CLAMP,
+            )
+        }
+        c.drawCircle(leftX, cy, rX, pPaint)
+        c.drawCircle(rightX, cy, rX, sPaint)
+    } else {
+        // Color único centrado exactamente en (cx, cy) para simetría total izquierda/derecha.
+        val rX = w * 0.48f
+        val scaleY = (h * 0.48f) / rX
+        c.scale(1f, scaleY, cx, cy)
+        val pPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+            shader = AndroidRadialGradient(
+                cx,
+                cy,
+                rX,
+                intArrayOf(withA(pArgb, 0.48f), withA(pArgb, 0.24f), withA(pArgb, 0.06f), 0x00000000),
+                floatArrayOf(0f, 0.50f, 0.80f, 1f),
+                AndroidShader.TileMode.CLAMP,
+            )
+        }
+        c.drawCircle(cx, cy, rX, pPaint)
     }
     c.restore()
 
@@ -242,8 +256,9 @@ fun AppDockCard(
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawWithCache {
                     // Halo dual pre-horneado en textura HARDWARE: 1 solo blit bilineal por frame (0 shaders radiales en GPU).
-                    val spreadX = 32.dp.toPx().toInt()
-                    val spreadY = 28.dp.toPx().toInt()
+                    // spreadX = 14.dp queda contenido dentro del hueco de 14.54.dp entre la tarjeta escalada (1.07x) y sus vecinas.
+                    val spreadX = 14.dp.toPx().toInt()
+                    val spreadY = 20.dp.toPx().toInt()
                     val glowBitmap = getOrBakeCardGlow(primaryColor, secondaryColor)
                     val glowOffset = IntOffset(-spreadX, -spreadY)
                     val glowSize = IntSize(size.width.toInt() + spreadX * 2, size.height.toInt() + spreadY * 2)

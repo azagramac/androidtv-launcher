@@ -320,6 +320,7 @@ private fun SettingsDrawerSection(
         network = state.network,
         clock = state.clock,
         developerOptionsAvailable = state.developerOptionsAvailable,
+        hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
         accent = accentTokens,
         firstItemFocus = drawerFocus,
         onNetwork = viewModel::openNetworkSettings,
@@ -329,6 +330,8 @@ private fun SettingsDrawerSection(
         onCycleIconStyle = viewModel::cycleIconStyle,
         onShowPreview = viewModel::setShowContentPreview,
         onShowNonTv = viewModel::setShowNonTvApps,
+        onSaveJellyfin = viewModel::saveJellyfinConfig,
+        onSaveTmdb = viewModel::saveTmdbApiKey,
         onExport = viewModel::exportBackup,
         onImport = viewModel::importBackup,
     )

@@ -370,6 +370,26 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { settingsStore.setShowNonTvApps(v) }
     }
 
+    fun saveJellyfinConfig(url: String, apiKey: String, userId: String) {
+        TvDiagLog.settings("saveJellyfinConfig", "hasUrl=${url.isNotBlank()} hasKey=${apiKey.isNotBlank()}")
+        viewModelScope.launch {
+            settingsStore.setJellyfinConfig(url, apiKey, userId)
+            previews.invalidateJellyfin()
+            local.update { it.copy(message = UiMessage(R.string.settings_provider_saved)) }
+        }
+    }
+
+    fun saveTmdbApiKey(apiKey: String) {
+        TvDiagLog.settings("saveTmdbApiKey", "hasKey=${apiKey.isNotBlank()}")
+        viewModelScope.launch {
+            settingsStore.setTmdbApiKey(apiKey)
+            previews.invalidateTmdb()
+            local.update { it.copy(message = UiMessage(R.string.settings_provider_saved)) }
+        }
+    }
+
+    fun hasBuiltInTmdbKey(): Boolean = BuildConfig.TMDB_API_KEY.isNotBlank()
+
     fun exportBackup() {
         viewModelScope.launch {
             val path = TvBackupManager.export(getApplication(), state.value.settings)

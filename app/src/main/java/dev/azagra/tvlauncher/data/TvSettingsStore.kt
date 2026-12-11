@@ -53,6 +53,20 @@ class TvSettingsStore(context: Context) {
         if (it[Keys.nonTv] != v) it[Keys.nonTv] = v
     }
 
+    suspend fun setJellyfinConfig(url: String, apiKey: String, userId: String) = store.edit {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanKey = apiKey.trim()
+        val cleanUser = userId.trim()
+        if (it[Keys.jellyfinUrl] != cleanUrl) it[Keys.jellyfinUrl] = cleanUrl
+        if (it[Keys.jellyfinApiKey] != cleanKey) it[Keys.jellyfinApiKey] = cleanKey
+        if (it[Keys.jellyfinUserId] != cleanUser) it[Keys.jellyfinUserId] = cleanUser
+    }
+
+    suspend fun setTmdbApiKey(apiKey: String) = store.edit {
+        val cleanKey = apiKey.trim()
+        if (it[Keys.tmdbApiKey] != cleanKey) it[Keys.tmdbApiKey] = cleanKey
+    }
+
     suspend fun togglePin(pkg: String) = store.edit { p ->
         val cur = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()
         val next = if (pkg in cur) cur - pkg else cur + pkg

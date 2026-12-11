@@ -43,6 +43,11 @@ class TmdbCatalogRepository(context: Context) {
 
     fun supportedPackages(): Set<String> = PROVIDERS.keys
 
+    fun clearCache() {
+        memoryCache.evictAll()
+        negativeCooldownUntil.clear()
+    }
+
     /** Lectura síncrona O(1) en RAM: 0 ms de bloqueo y 0 I/O al cambiar de app en el dock. */
     fun peekMemory(packageName: String, apiKey: String): List<PreviewMediaItem>? {
         val spec = PROVIDERS[packageName] ?: return null

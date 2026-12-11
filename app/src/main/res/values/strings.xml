@@ -42,4 +42,22 @@
     <string name="section_jellyfin_subtitle">Movies and shows on your local server</string>
     <string name="section_app_title">New on %1$s</string>
     <string name="section_app_subtitle">Latest releases and popular picks</string>
+    <string name="settings_section_providers">Content providers</string>
+    <string name="settings_provider_jellyfin">Jellyfin server</string>
+    <string name="settings_provider_tmdb">TMDB API</string>
+    <string name="settings_provider_configured">Configured</string>
+    <string name="settings_provider_builtin">Built-in</string>
+    <string name="settings_provider_not_set">Not set</string>
+    <string name="settings_provider_saved">Provider settings saved</string>
+    <string name="dialog_jellyfin_title">Configure Jellyfin</string>
+    <string name="dialog_jellyfin_url">Server URL (e.g. http://10.20.1.10:8096)</string>
+    <string name="dialog_jellyfin_token">API Key / Token</string>
+    <string name="dialog_jellyfin_user">User ID (optional, auto-detected)</string>
+    <string name="dialog_tmdb_title">Configure TMDB</string>
+    <string name="dialog_tmdb_key">API Key (v3) or Read Access Token (v4)</string>
+    <string name="dialog_tmdb_hint">Leave empty to use the built-in key if available. Tip: paste from Google TV phone remote.</string>
+    <string name="dialog_jellyfin_hint">Create an API key in Jellyfin Dashboard → API Keys. Tip: paste from Google TV phone remote.</string>
+    <string name="action_save">Save</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_cancel">Cancel</string>
 </resources>

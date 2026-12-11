@@ -64,9 +64,11 @@ adb -s <TV_BOX_IP>:5555 shell pm disable-user --user 0 com.google.android.tvlaun
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-## 6. Pre-Compile ART Baseline Profile (`speed-profile`)
+## 6. ART Baseline Profile (`speed-profile`)
 
-Force immediate AOT compilation using the bundled `assets/dexopt/baseline.prof` for fastest cold starts (~297 ms) and 60 FPS scrolling:
+Every release APK bundles `assets/dexopt/baseline.prof` via `androidx.profileinstaller`. Android 14 automatically compiles the app to **`speed-profile`** during the first idle cycle (since a TV box stays plugged into AC power).
+
+To force immediate AOT compilation right after sideloading (optional, useful before benchmarking):
 
 ```bash
 adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
@@ -75,9 +77,11 @@ adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 5
 
 Expected output: `arm: [status=speed-profile] [reason=cmdline] [primary-abi]`.
 
-## 7. Configure Jellyfin & TMDB via Backup JSON (Optional)
+## 7. Configure Jellyfin & TMDB
 
-You can push a backup file with your Jellyfin server URL/API key (and optional runtime TMDB key if not compiled into `BuildConfig.TMDB_API_KEY`) and import it from **Settings → Import configuration**:
+Configure **Jellyfin** and **TMDB** directly from **Settings → Content providers** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md) for step-by-step instructions on obtaining your API keys).
+
+Alternatively, you can also restore a `tv_launcher_backup.json` file via **Settings → Import**:
 
 ```json
 {

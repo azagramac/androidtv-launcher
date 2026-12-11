@@ -97,7 +97,8 @@
 | Document | Contents |
 |---|---|
 | **[Architecture & Performance](docs/ARCHITECTURE.md)** | 3-layer UI, manual DI (`TvLauncherContainer`), isolated Jellyfin/TMDB providers, pre-baked GPU pipeline, NAND preservation, live `gfxinfo` benchmarks, and backup schema |
-| **[ADB Deployment, Profiling & Revert](docs/DEPLOYMENT.md)** | ADB install, replacing/reverting `com.google.android.tvlauncher`, Jellyfin/TMDB config, ART `speed-profile`, `TvLauncherDiag` logcat, and `gfxinfo` benchmarking |
+| **[Content Providers (Jellyfin & TMDB)](docs/PROVIDERS.md)** | Step-by-step guide to obtain Jellyfin & TMDB API keys, configure them directly from Quick Settings, and how automatic `speed-profile` works |
+| **[ADB Deployment, Profiling & Revert](docs/DEPLOYMENT.md)** | ADB install, replacing/reverting `com.google.android.tvlauncher`, ART `speed-profile`, `TvLauncherDiag` logcat, and `tools/bench.py` A/B benchmarking |
 | **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1`, `TMDB_API_KEY` & signing setup, Baseline Profile verification, and GitHub Actions release pipeline |
 
 ---

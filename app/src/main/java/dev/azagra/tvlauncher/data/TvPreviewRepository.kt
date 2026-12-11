@@ -86,6 +86,21 @@ class TvPreviewRepository(context: Context) {
 
     fun tmdbSupportedPackages(): Set<String> = tmdb.supportedPackages()
 
+    fun invalidateJellyfin() {
+        jellyfinUnreachableUntilMs = 0L
+        jellyfinCachedAtMs = 0L
+        lastJellyfinPersistedPayload = null
+        cache.evictAll()
+        runCatching { if (jellyfinDiskCacheFile.exists()) jellyfinDiskCacheFile.delete() }
+        _invalidations.tryEmit(Unit)
+    }
+
+    fun invalidateTmdb() {
+        tmdb.clearCache()
+        cache.evictAll()
+        _invalidations.tryEmit(Unit)
+    }
+
     private fun cacheKeyFor(
         packageName: String,
         jellyfinUrl: String,
