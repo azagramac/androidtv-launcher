@@ -2,12 +2,15 @@ package dev.azagra.tvlauncher.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateColorAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,48 +22,61 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.TvLauncherUiState
 import dev.azagra.tvlauncher.TvLauncherViewModel
-import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.data.AppHomePreviewState
+import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.NavTab
+import dev.azagra.tvlauncher.data.NetworkState
 import dev.azagra.tvlauncher.data.TvAppInfo
+import dev.azagra.tvlauncher.ui.components.AmbientWallpaperLayer
 import dev.azagra.tvlauncher.ui.components.AppActionDialog
 import dev.azagra.tvlauncher.ui.components.AppDock
 import dev.azagra.tvlauncher.ui.components.AppGrid
-import dev.azagra.tvlauncher.ui.components.PreviewHero
+import dev.azagra.tvlauncher.ui.components.ContextualContentRow
 import dev.azagra.tvlauncher.ui.components.SettingsDrawer
 import dev.azagra.tvlauncher.ui.components.TopBar
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val topBarFocus = remember { FocusRequester() }
     val dockFocus = remember { FocusRequester() }
+    val carouselFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
 
-    // Color ambiental: el State se lee solo en drawBehind (invalidación de dibujo, cero recomposición por frame).
-    val accent = animateColorAsState(
-        targetValue = Color(state.accentColor),
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "ambientAccent",
-    )
+    // Caché O(1) de pares de colores dominantes (primario -> secundario) por packageName para respuesta instantánea (0 ms).
+    val appColorCache = remember { mutableStateMapOf<String, Pair<Color, Color>>() }
+    LaunchedEffect(state.apps) {
+        state.apps.forEach { app ->
+            if (app.packageName !in appColorCache) {
+                appColorCache[app.packageName] = Color(app.accentColor) to Color(app.accentSecondaryColor)
+            }
+        }
+    }
 
     val homeApps = remember(state.pinned, state.apps) {
         val pinnedPkgs = state.pinned.mapTo(HashSet()) { it.packageName }
@@ -68,59 +84,96 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
     val hasApps = homeApps.isNotEmpty()
 
+    // Resolución dinámica del foco superior sin recomponer AppDock cuando cambia el carrusel.
+    val resolveDockUpFocus = remember(state.settings.showContentPreview) {
+        {
+            val hasRich = (viewModel.previewState.value.preview as? AppHomePreviewState.RichContent)
+                ?.items?.isNotEmpty() == true
+            if (state.settings.showContentPreview && hasRich) carouselFocus else topBarFocus
+        }
+    }
+
     // Foco inicial / al cambiar de pestaña o pulsar HOME.
     LaunchedEffect(state.tab, state.homeTick, hasApps) {
+        if (state.movingPackage != null) return@LaunchedEffect
+        withFrameNanos { }
         withFrameNanos { }
         val target = when (state.tab) {
             NavTab.HOME -> dockFocus
             NavTab.APPS -> gridFocus
             NavTab.SETTINGS -> drawerFocus
         }
-        runCatching { target.requestFocus() }
+        val res = runCatching { target.requestFocus() }
+        TvDiagLog.focus("tabInitialFocus", "tab=${state.tab} homeTick=${state.homeTick} ok=${res.isSuccess}")
     }
 
-    // Mensajes puntuales (exportar/importar) como Toast del sistema.
     LaunchedEffect(state.message) {
         state.message?.let { m ->
-            val text = if (m.arg != null) context.getString(m.resId, m.arg) else context.getString(m.resId)
+            val text = if (m.arg != null) resources.getString(m.resId, m.arg) else resources.getString(m.resId)
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
             viewModel.clearMessage()
         }
     }
 
-    // Como launcher, "Atrás" nunca cierra la actividad: vuelve a Inicio.
-    BackHandler { if (state.tab != NavTab.HOME) viewModel.selectTab(NavTab.HOME) }
+    BackHandler {
+        TvDiagLog.nav("backPressed", "tab=${state.tab} moving=${state.movingPackage}")
+        when {
+            state.movingPackage != null -> viewModel.stopMoving()
+            state.tab != NavTab.HOME -> viewModel.selectTab(NavTab.HOME)
+            else -> viewModel.goHome()
+        }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TvColors.Background)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(accent.value.copy(alpha = 0.30f), Color.Transparent),
-                        center = Offset(size.width * 0.78f, 0f),
-                        radius = size.width * 0.75f,
-                    ),
-                )
-            },
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            TopBar(
+    Box(Modifier.fillMaxSize()) {
+        // CAPA 1: Fondo ambiental dinámico aislado (no recompone TvLauncherRoot ni AppDock).
+        AmbientWallpaperLayer(
+            previewStateFlow = viewModel.previewState,
+            accentColorFlow = viewModel.accentColor,
+        )
+
+        // CAPA 2 + CAPA 3: Cabecera superior, carrusel contextual y dock inferior.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = state.tab != NavTab.SETTINGS },
+        ) {
+            TopBarSection(
                 tab = state.tab,
                 network = state.network,
                 clock = state.clock,
-                onTab = viewModel::selectTab,
+                accentColorFlow = viewModel.accentColor,
+                activeTabFocus = topBarFocus,
+                resolveDownFocus = {
+                    val hasRich = (viewModel.previewState.value.preview as? AppHomePreviewState.RichContent)
+                        ?.items?.isNotEmpty() == true
+                    when {
+                        state.tab == NavTab.APPS -> gridFocus
+                        state.settings.showContentPreview && hasRich -> carouselFocus
+                        else -> dockFocus
+                    }
+                },
+                onTab = { target ->
+                    if (target == NavTab.HOME && state.tab == NavTab.HOME) {
+                        viewModel.goHome()
+                    } else {
+                        viewModel.selectTab(target)
+                    }
+                },
             )
             Box(Modifier.weight(1f).fillMaxSize()) {
-                when (state.tab) {
-                    NavTab.APPS -> {
+                AnimatedContent(
+                    targetState = state.tab == NavTab.APPS,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                    label = "tabContentTransition",
+                ) { isAppsTab ->
+                    if (isAppsTab) {
                         if (state.apps.isEmpty()) {
                             EmptyHint(stringResource(R.string.apps_empty))
                         } else {
                             AppGrid(
                                 apps = state.apps,
                                 style = state.settings.iconStyle,
+                                colorCache = appColorCache,
                                 firstItemFocus = gridFocus,
                                 onFocused = viewModel::onAppFocused,
                                 onClick = viewModel::launchApp,
@@ -128,83 +181,160 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                    }
-                    NavTab.HOME, NavTab.SETTINGS -> {
-                        // Con el panel abierto el fondo no debe capturar foco D-Pad.
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .focusProperties { canFocus = state.tab == NavTab.HOME },
-                        ) {
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            Spacer(Modifier.weight(1f))
                             if (state.settings.showContentPreview) {
-                                PreviewHero(
-                                    state = state.preview,
+                                ContextualContentRow(
+                                    previewStateFlow = viewModel.previewState,
+                                    accentColorFlow = viewModel.accentColor,
+                                    carouselFocus = carouselFocus,
+                                    upFocus = topBarFocus,
+                                    downFocus = dockFocus,
+                                    onItemFocused = viewModel::onPreviewItemFocused,
                                     onItemClick = viewModel::launchPreview,
-                                    onOpenApp = { pkg -> state.apps.firstOrNull { it.packageName == pkg }?.let(viewModel::launchApp) },
+                                    modifier = Modifier.padding(bottom = 8.dp),
                                 )
                             }
-                            Spacer(Modifier.weight(1f))
                             if (hasApps) {
                                 AppDock(
                                     apps = homeApps,
                                     style = state.settings.iconStyle,
+                                    colorCache = appColorCache,
                                     firstItemFocus = dockFocus,
+                                    resolveUpFocus = resolveDockUpFocus,
+                                    homeTick = state.homeTick,
+                                    movingPackage = state.movingPackage,
+                                    onAccentColor = TvColors.OnAccent,
                                     onFocused = viewModel::onAppFocused,
                                     onClick = viewModel::launchApp,
                                     onMenu = { menuApp = it },
+                                    onMove = viewModel::moveApp,
+                                    onStopMoving = viewModel::stopMoving,
+                                    onBackAtHome = viewModel::goHome,
                                 )
                             } else {
                                 EmptyHint(stringResource(R.string.apps_empty))
                             }
-                            if (state.pinned.isEmpty() && hasApps) {
+                            val bottomHint = when {
+                                state.movingPackage != null -> stringResource(R.string.move_mode_hint)
+                                state.pinned.isEmpty() && hasApps -> stringResource(R.string.favorites_empty)
+                                else -> null
+                            }
+                            if (bottomHint != null) {
                                 Text(
-                                    text = stringResource(R.string.favorites_empty),
+                                    text = bottomHint,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TvColors.OnSurfaceVariant,
-                                    modifier = Modifier.padding(start = 48.dp, bottom = 24.dp),
+                                    color = if (state.movingPackage != null) TvColors.Accent else Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(start = 48.dp, bottom = 14.dp),
                                 )
+                            } else {
+                                Spacer(Modifier.padding(bottom = 14.dp))
                             }
                         }
                     }
                 }
-
-                AnimatedVisibility(
-                    visible = state.tab == NavTab.SETTINGS,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    enter = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it },
-                    exit = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it },
-                ) {
-                    SettingsDrawer(
-                        settings = state.settings,
-                        firstItemFocus = drawerFocus,
-                        onSystem = viewModel::openSystemSettings,
-                        onDisplay = viewModel::openDisplaySettings,
-                        onWifi = viewModel::openWifiSettings,
-                        onAllApps = viewModel::openAllAppsSettings,
-                        onIconStyle = viewModel::setIconStyle,
-                        onShowPreview = viewModel::setShowContentPreview,
-                        onShowNonTv = viewModel::setShowNonTvApps,
-                        onExport = viewModel::exportBackup,
-                        onImport = viewModel::importBackup,
-                    )
-                }
             }
+        }
+
+        // Scrim oscuro a pantalla completa detrás de la hoja flotante de ajustes.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.tab == NavTab.SETTINGS,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(TvColors.Scrim),
+            )
+        }
+
+        // Hoja flotante Material 3 Expressive de ajustes rápidos.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.tab == NavTab.SETTINGS,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeOut(tween(140)),
+        ) {
+            SettingsDrawerSection(
+                state = state,
+                accentColorFlow = viewModel.accentColor,
+                drawerFocus = drawerFocus,
+                viewModel = viewModel,
+            )
         }
     }
 
     menuApp?.let { app ->
         val pinned = app.packageName in state.settings.pinnedPackages
+        val dialogAccent = remember(app.accentColor) { dynamicAccentTokens(Color(app.accentColor)).buttonContainer }
         AppActionDialog(
             app = app,
             pinned = pinned,
+            accentColor = dialogAccent,
             onDismiss = { menuApp = null },
             onOpen = { viewModel.launchApp(app) },
+            onStartMove = { viewModel.startMoving(app) },
             onTogglePin = { viewModel.togglePin(app) },
-            onMove = { delta -> viewModel.movePinned(app, delta) },
             onInfo = { viewModel.openAppInfo(app) },
             onUninstall = { viewModel.uninstallApp(app) },
         )
     }
+}
+
+@Composable
+private fun TopBarSection(
+    tab: NavTab,
+    network: NetworkState,
+    clock: ClockState,
+    accentColorFlow: StateFlow<Int>,
+    activeTabFocus: FocusRequester,
+    resolveDownFocus: () -> FocusRequester,
+    onTab: (NavTab) -> Unit,
+) {
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val accentTokens = remember(accentInt) { dynamicAccentTokens(Color(accentInt)) }
+    TopBar(
+        tab = tab,
+        network = network,
+        clock = clock,
+        accent = accentTokens,
+        activeTabFocus = activeTabFocus,
+        resolveDownFocus = resolveDownFocus,
+        onTab = onTab,
+    )
+}
+
+@Composable
+private fun SettingsDrawerSection(
+    state: TvLauncherUiState,
+    accentColorFlow: StateFlow<Int>,
+    drawerFocus: FocusRequester,
+    viewModel: TvLauncherViewModel,
+) {
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val accentTokens = remember(accentInt) { dynamicAccentTokens(Color(accentInt)) }
+    SettingsDrawer(
+        settings = state.settings,
+        network = state.network,
+        clock = state.clock,
+        developerOptionsAvailable = state.developerOptionsAvailable,
+        hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
+        accent = accentTokens,
+        firstItemFocus = drawerFocus,
+        onNetwork = viewModel::openNetworkSettings,
+        onAllApps = viewModel::openAllAppsSettings,
+        onSystem = viewModel::openSystemSettings,
+        onDeveloperOptions = viewModel::openDeveloperOptions,
+        onCycleIconStyle = viewModel::cycleIconStyle,
+        onShowPreview = viewModel::setShowContentPreview,
+        onShowNonTv = viewModel::setShowNonTvApps,
+        onSaveJellyfin = viewModel::saveJellyfinConfig,
+        onSaveTmdb = viewModel::saveTmdbApiKey,
+        onExport = viewModel::exportBackup,
+        onImport = viewModel::importBackup,
+    )
 }
 
 @Composable

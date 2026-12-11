@@ -1,5 +1,6 @@
 package dev.azagra.tvlauncher.data
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 
@@ -18,51 +19,62 @@ data class TvAppInfo(
     val label: String,
     val isTvApp: Boolean,
     val icon: ImageBitmap?,
+    val banner: ImageBitmap? = null,
+    val accentColor: Int = DEFAULT_APP_ACCENT,
+    val accentSecondaryColor: Int = DEFAULT_APP_ACCENT,
 ) {
     val key: String get() = "$packageName/$activityName"
+
+    companion object {
+        const val DEFAULT_APP_ACCENT = 0xFF3B82F6.toInt()
+    }
 }
 
 @Immutable
-data class TvPreviewItem(
-    val id: Long,
+data class PreviewMediaItem(
+    val id: String,
     val packageName: String,
     val title: String,
-    val subtitle: String?,
-    val posterArtUri: String?,
-    val intentUri: String?,
-    val isWatchNext: Boolean,
+    val subtitle: String,
+    val backdropUrl: String,
+    val posterUrl: String?,
+    val deepLinkUri: Uri?,
     /** 0f..1f, o null si no aplica. */
-    val playbackProgress: Float?,
+    val playbackProgress: Float? = null,
 )
 
-sealed interface TvPreviewState {
+sealed interface AppHomePreviewState {
+    /** Apps con catálogo/novedades (Prime Video, Disney+, Jellyfin, etc.) */
     @Immutable
-    data object Idle : TvPreviewState
+    data class RichContent(
+        val packageName: String,
+        val sectionTitle: String,
+        val sectionSubtitle: String,
+        val items: List<PreviewMediaItem>,
+        val usePosterCollageWallpaper: Boolean = false,
+    ) : AppHomePreviewState
 
+    /** Apps sin feed (YouTube sin sesión, TDT Spain, TV Live, Play Store) */
     @Immutable
-    data object Loading : TvPreviewState
-
-    @Immutable
-    data class Content(val packageName: String, val items: List<TvPreviewItem>) : TvPreviewState
-
-    @Immutable
-    data class FallbackBanner(
+    data class AmbientBrandOnly(
         val packageName: String,
         val appLabel: String,
-        val banner: ImageBitmap?,
-    ) : TvPreviewState
+        val fallbackBanner: ImageBitmap?,
+    ) : AppHomePreviewState
 }
 
 sealed interface NetworkState {
-    @Immutable
-    data object Disconnected : NetworkState
+    val isVpnActive: Boolean
 
     @Immutable
-    data object Ethernet : NetworkState
+    data class Disconnected(override val isVpnActive: Boolean = false) : NetworkState
+
+    @Immutable
+    data class Ethernet(override val isVpnActive: Boolean = false) : NetworkState
 
     /** level en 0..4 */
     @Immutable
-    data class Wifi(val level: Int) : NetworkState
+    data class Wifi(val level: Int, override val isVpnActive: Boolean = false) : NetworkState
 }
 
 @Immutable
@@ -75,6 +87,11 @@ data class TvLauncherSettings(
     val showNonTvApps: Boolean = false,
     /** Orden = orden de visualización en el dock. */
     val pinnedPackages: List<String> = emptyList(),
+    /** Configuración opcional del servidor local Jellyfin y clave TMDB para novedades de streaming. */
+    val jellyfinUrl: String = "",
+    val jellyfinApiKey: String = "",
+    val jellyfinUserId: String = "",
+    val tmdbApiKey: String = "",
 )
 
 /** Mapeo puro RSSI (dBm) -> nivel 0..4. Testeable sin Android. */

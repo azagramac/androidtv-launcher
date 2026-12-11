@@ -44,7 +44,7 @@ jobs:
       - name: 🤖 Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-35 build-tools;35.0.0"
+          packages: "platforms;android-37.1 build-tools;37.0.0"
 
       - name: 🔑 Get signing keystore
         env:
@@ -225,12 +225,14 @@ jobs:
         id: build
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --console=plain --stacktrace \
             -PappVersionName="${VERSION}" \
-            -PrequireReleaseSigning=true
+            -PrequireReleaseSigning=true \
+            -PtmdbApiKey="${TMDB_API_KEY}"
 
       - name: 🔏 Verify APK signature & inspect
         id: asset
@@ -272,6 +274,15 @@ jobs:
             MINSDK=$(echo "${BADGING}" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n1)
             TARGETSDK=$(echo "${BADGING}" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -n1)
           fi
+
+          echo "::group::⚡ Baseline Profile check (speed-profile)"
+          if unzip -l "${OUT_APK}" | grep -q "assets/dexopt/baseline.prof"; then
+            unzip -l "${OUT_APK}" | grep "assets/dexopt/baseline.prof"
+            echo "✅ Baseline Profile packaged in APK (ART speed-profile ready)"
+          else
+            echo "::warning title=BaselineProfile::assets/dexopt/baseline.prof not found in APK"
+          fi
+          echo "::endgroup::"
 
           (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
           APK_NAME=$(basename "${OUT_APK}")

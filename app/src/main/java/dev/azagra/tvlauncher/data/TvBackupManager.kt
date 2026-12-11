@@ -16,14 +16,18 @@ object TvBackupManager {
 
     fun encode(s: TvLauncherSettings): String {
         val pinned = JSONArray().also { a -> s.pinnedPackages.forEach { a.put(it) } }
-        return JSONObject()
+        val json = JSONObject()
             .put("app", APP_ID)
             .put("version", VERSION)
             .put("iconStyle", s.iconStyle.name)
             .put("showContentPreview", s.showContentPreview)
             .put("showNonTvApps", s.showNonTvApps)
             .put("pinned", pinned)
-            .toString(2)
+        if (s.jellyfinUrl.isNotBlank()) json.put("jellyfinUrl", s.jellyfinUrl)
+        if (s.jellyfinApiKey.isNotBlank()) json.put("jellyfinApiKey", s.jellyfinApiKey)
+        if (s.jellyfinUserId.isNotBlank()) json.put("jellyfinUserId", s.jellyfinUserId)
+        if (s.tmdbApiKey.isNotBlank()) json.put("tmdbApiKey", s.tmdbApiKey)
+        return json.toString(2)
     }
 
     /** Devuelve null si el JSON es inválido o pertenece a otra app/versión. */
@@ -40,6 +44,10 @@ object TvBackupManager {
             showContentPreview = o.optBoolean("showContentPreview", true),
             showNonTvApps = o.optBoolean("showNonTvApps", false),
             pinnedPackages = pinned,
+            jellyfinUrl = o.optString("jellyfinUrl", ""),
+            jellyfinApiKey = o.optString("jellyfinApiKey", ""),
+            jellyfinUserId = o.optString("jellyfinUserId", ""),
+            tmdbApiKey = o.optString("tmdbApiKey", ""),
         )
     }
 
@@ -53,8 +61,23 @@ object TvBackupManager {
         runCatching {
             val f = file(context.applicationContext)
             f.parentFile?.mkdirs()
-            f.writeText(encode(s))
+            val payload = encode(s)
+            if (f.exists() && runCatching { f.readText() }.getOrNull() == payload) {
+                return@runCatching f.absolutePath
+            }
+            // Si el archivo previo fue subido por ADB (propiedad de shell, 0644), borrarlo primero evita EACCES.
+            val tmp = File(f.parentFile, "$FILE_NAME.tmp")
+            tmp.writeText(payload)
+            if (f.exists() && !f.delete()) {
+                f.writeText(payload)
+                tmp.delete()
+            } else if (!tmp.renameTo(f)) {
+                f.writeText(payload)
+                tmp.delete()
+            }
             f.absolutePath
+        }.onFailure { err ->
+            dev.azagra.tvlauncher.TvDiagLog.settings("exportError", "${err.javaClass.simpleName}: ${err.message}")
         }.getOrNull()
     }
 

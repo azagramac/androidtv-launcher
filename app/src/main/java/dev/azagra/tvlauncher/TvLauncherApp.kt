@@ -4,8 +4,8 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import dev.azagra.tvlauncher.data.NetworkStatusRepository
@@ -13,6 +13,8 @@ import dev.azagra.tvlauncher.data.SystemClockRepository
 import dev.azagra.tvlauncher.data.TvAppRepository
 import dev.azagra.tvlauncher.data.TvPreviewRepository
 import dev.azagra.tvlauncher.data.TvSettingsStore
+import dev.azagra.tvlauncher.ui.components.clearAmbientWallpaperCache
+import dev.azagra.tvlauncher.ui.components.clearCardGlowCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +27,9 @@ class TvLauncherContainer(app: Application) {
     val previews = TvPreviewRepository(app)
     val network = NetworkStatusRepository(app)
     val clock = SystemClockRepository(app)
+
+    @Volatile
+    var isHomeVisible: Boolean = false
 }
 
 class TvLauncherApp : Application(), SingletonImageLoader.Factory {
@@ -37,17 +42,22 @@ class TvLauncherApp : Application(), SingletonImageLoader.Factory {
         container = TvLauncherContainer(this)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized && MemoryTrimPolicy.shouldRelease(level, container.isHomeVisible)) {
+            clearAmbientWallpaperCache()
+            clearCardGlowCache()
+            TvDiagLog.lifecycle("trimMemory", "level=$level cachesCleared=true")
+        }
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            // Máx. 15 % de la RAM disponible del proceso.
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_cache"))
-                    .maxSizeBytes(50L * 1024 * 1024)
-                    .build()
-            }
+            // Caché RAM generosa (25% del heap en los 4 GB del Nokia 8010) y CERO escrituras en disco NAND.
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .diskCache { null }
+            .diskCachePolicy(CachePolicy.DISABLED)
             .allowHardware(true)
-            .crossfade(150)
+            .crossfade(false)
             .build()
 }

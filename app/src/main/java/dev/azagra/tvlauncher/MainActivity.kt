@@ -1,7 +1,10 @@
 package dev.azagra.tvlauncher
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,7 +21,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TvDiagLog.lifecycle("onCreate", "savedState=${savedInstanceState != null} action=${intent?.action}")
         enableEdgeToEdge()
+        configureRefreshRate()
         container = (application as TvLauncherApp).container
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -28,21 +33,74 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun configureRefreshRate() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                if (!window.frameRateBoostOnTouchEnabled) {
+                    window.frameRateBoostOnTouchEnabled = true
+                }
+            }
+            val d = display ?: return
+            val cur = d.mode
+            val best = d.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+            if (window.attributes.preferredDisplayModeId != best.modeId) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = best.modeId
+                window.attributes = attrs
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        TvDiagLog.lifecycle("onStart")
+        container.isHomeVisible = true
         container.apps.setUiVisible(true)
         container.previews.setUiVisible(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        TvDiagLog.lifecycle("onResume")
+    }
+
+    override fun onPause() {
+        TvDiagLog.lifecycle("onPause")
+        super.onPause()
+    }
+
     override fun onStop() {
+        TvDiagLog.lifecycle("onStop")
+        container.isHomeVisible = false
         container.apps.setUiVisible(false)
         container.previews.setUiVisible(false)
         super.onStop()
     }
 
+    override fun onDestroy() {
+        TvDiagLog.lifecycle("onDestroy", "isFinishing=$isFinishing")
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        TvDiagLog.lifecycle("onWindowFocusChanged", "hasFocus=$hasFocus")
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        TvDiagLog.lifecycle("onNewIntent", "action=${intent.action} categories=${intent.categories}")
         // Pulsar HOME con el launcher ya abierto: volver a Inicio y reiniciar el foco.
         if (intent.action == Intent.ACTION_MAIN) viewModel.goHome()
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val consumed = super.dispatchKeyEvent(event)
+        TvDiagLog.key(event, consumed)
+        return consumed
     }
 }

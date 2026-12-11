@@ -17,6 +17,10 @@ private object Keys {
     val preview = booleanPreferencesKey("show_preview")
     val nonTv = booleanPreferencesKey("show_non_tv")
     val pinned = stringPreferencesKey("pinned")
+    val jellyfinUrl = stringPreferencesKey("jellyfin_url")
+    val jellyfinApiKey = stringPreferencesKey("jellyfin_api_key")
+    val jellyfinUserId = stringPreferencesKey("jellyfin_user_id")
+    val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
 }
 
 private const val SEP = "\n"
@@ -32,12 +36,36 @@ class TvSettingsStore(context: Context) {
             showContentPreview = p[Keys.preview] ?: true,
             showNonTvApps = p[Keys.nonTv] ?: false,
             pinnedPackages = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList(),
+            jellyfinUrl = p[Keys.jellyfinUrl].orEmpty(),
+            jellyfinApiKey = p[Keys.jellyfinApiKey].orEmpty(),
+            jellyfinUserId = p[Keys.jellyfinUserId].orEmpty(),
+            tmdbApiKey = p[Keys.tmdbApiKey].orEmpty(),
         )
     }
 
-    suspend fun setIconStyle(style: IconContainerStyle) = store.edit { it[Keys.style] = style.name }
-    suspend fun setShowContentPreview(v: Boolean) = store.edit { it[Keys.preview] = v }
-    suspend fun setShowNonTvApps(v: Boolean) = store.edit { it[Keys.nonTv] = v }
+    suspend fun setIconStyle(style: IconContainerStyle) = store.edit {
+        if (it[Keys.style] != style.name) it[Keys.style] = style.name
+    }
+    suspend fun setShowContentPreview(v: Boolean) = store.edit {
+        if (it[Keys.preview] != v) it[Keys.preview] = v
+    }
+    suspend fun setShowNonTvApps(v: Boolean) = store.edit {
+        if (it[Keys.nonTv] != v) it[Keys.nonTv] = v
+    }
+
+    suspend fun setJellyfinConfig(url: String, apiKey: String, userId: String) = store.edit {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanKey = apiKey.trim()
+        val cleanUser = userId.trim()
+        if (it[Keys.jellyfinUrl] != cleanUrl) it[Keys.jellyfinUrl] = cleanUrl
+        if (it[Keys.jellyfinApiKey] != cleanKey) it[Keys.jellyfinApiKey] = cleanKey
+        if (it[Keys.jellyfinUserId] != cleanUser) it[Keys.jellyfinUserId] = cleanUser
+    }
+
+    suspend fun setTmdbApiKey(apiKey: String) = store.edit {
+        val cleanKey = apiKey.trim()
+        if (it[Keys.tmdbApiKey] != cleanKey) it[Keys.tmdbApiKey] = cleanKey
+    }
 
     suspend fun togglePin(pkg: String) = store.edit { p ->
         val cur = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()
@@ -45,14 +73,19 @@ class TvSettingsStore(context: Context) {
         p[Keys.pinned] = next.joinToString(SEP)
     }
 
-    /** delta = -1 mueve a la izquierda, +1 a la derecha. */
-    suspend fun movePinned(pkg: String, delta: Int) = store.edit { p ->
-        val cur = (p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()).toMutableList()
-        val i = cur.indexOf(pkg)
+    /** delta = -1 mueve a la izquierda, +1 a la derecha. Si aún no hay orden guardado, parte del orden visible actual. */
+    suspend fun moveInOrder(pkg: String, delta: Int, visibleOrder: List<String>) = store.edit { p ->
+        val existing = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() }.orEmpty()
+        val base = if (existing.isEmpty() || pkg !in existing) {
+            (existing + visibleOrder.filter { it !in existing }).toMutableList()
+        } else {
+            existing.toMutableList()
+        }
+        val i = base.indexOf(pkg)
         val j = i + delta
-        if (i >= 0 && j in cur.indices) {
-            cur[i] = cur[j].also { cur[j] = cur[i] }
-            p[Keys.pinned] = cur.joinToString(SEP)
+        if (i >= 0 && j in base.indices) {
+            base[i] = base[j].also { base[j] = base[i] }
+            p[Keys.pinned] = base.joinToString(SEP)
         }
     }
 
@@ -61,5 +94,9 @@ class TvSettingsStore(context: Context) {
         it[Keys.preview] = s.showContentPreview
         it[Keys.nonTv] = s.showNonTvApps
         it[Keys.pinned] = s.pinnedPackages.joinToString(SEP)
+        it[Keys.jellyfinUrl] = s.jellyfinUrl
+        it[Keys.jellyfinApiKey] = s.jellyfinApiKey
+        it[Keys.jellyfinUserId] = s.jellyfinUserId
+        it[Keys.tmdbApiKey] = s.tmdbApiKey
     }
 }

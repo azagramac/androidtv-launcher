@@ -1,18 +1,34 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val tmdbApiKey: String = (findProperty("tmdbApiKey") as String?)?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("TMDB_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: ""
+
 android {
     namespace = "dev.azagra.tvlauncher"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.azagra.tvlauncher"
-        minSdk = 30
+        minSdk = 34
         targetSdk = 34
         versionCode = 1
         versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "\\\"")}\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -25,11 +41,11 @@ android {
     signingConfigs {
         // Sideload: si no hay keystore.properties se firma con la clave debug.
         create("sideload") {
-            val props = java.util.Properties()
+            val props = Properties()
             val f = rootProject.file("keystore.properties")
             if (f.exists()) {
                 f.inputStream().use { props.load(it) }
-                val path = props.getProperty("storeFile")
+                val path = props.getProperty("storeFile").orEmpty()
                 storeFile = File(path).takeIf { it.isAbsolute } ?: rootProject.file(path)
                 storePassword = props.getProperty("storePassword")
                 keyAlias = props.getProperty("keyAlias")

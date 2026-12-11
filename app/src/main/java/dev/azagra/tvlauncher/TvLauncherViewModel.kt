@@ -1,26 +1,32 @@
 package dev.azagra.tvlauncher
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
+import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.NetworkState
+import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.data.TvBackupManager
 import dev.azagra.tvlauncher.data.TvLauncherSettings
-import dev.azagra.tvlauncher.data.TvPreviewItem
-import dev.azagra.tvlauncher.data.TvPreviewState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -31,33 +37,45 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 @Immutable
 data class UiMessage(@StringRes val resId: Int, val arg: String? = null)
 
+@Immutable
+data class PreviewUiState(
+    val preview: AppHomePreviewState? = null,
+    val focusedBackdrop: String? = null,
+    val imageRetryTick: Int = 0,
+)
+
+/**
+ * Estado estructural del launcher. NO contiene `accentColor` ni `preview` para que mover el D-Pad
+ * por el dock o la cuadrícula NO recomponga TvLauncherRoot ni AppDock/AppGrid (60 FPS reales).
+ */
 @Immutable
 data class TvLauncherUiState(
     val tab: NavTab = NavTab.HOME,
     val apps: List<TvAppInfo> = emptyList(),
     val pinned: List<TvAppInfo> = emptyList(),
     val settings: TvLauncherSettings = TvLauncherSettings(),
-    val network: NetworkState = NetworkState.Disconnected,
+    val network: NetworkState = NetworkState.Disconnected(),
     val clock: ClockState = ClockState(""),
-    val preview: TvPreviewState = TvPreviewState.Idle,
-    val accentColor: Int = DEFAULT_ACCENT,
+    val movingPackage: String? = null,
+    val developerOptionsAvailable: Boolean = false,
     val homeTick: Int = 0,
     val message: UiMessage? = null,
 ) {
     companion object {
-        const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
+        const val DEFAULT_ACCENT = TvAppInfo.DEFAULT_APP_ACCENT
     }
 }
 
 @Immutable
 private data class LocalState(
     val tab: NavTab = NavTab.HOME,
-    val preview: TvPreviewState = TvPreviewState.Idle,
-    val accent: Int = TvLauncherUiState.DEFAULT_ACCENT,
+    val movingPackage: String? = null,
+    val developerOptionsAvailable: Boolean = false,
     val homeTick: Int = 0,
     val message: UiMessage? = null,
 )
@@ -70,8 +88,16 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private val previews = container.previews
     private val settingsStore = container.settings
 
-    private val local = MutableStateFlow(LocalState())
+    private val local = MutableStateFlow(
+        LocalState(developerOptionsAvailable = appsRepo.isDeveloperOptionsAvailable()),
+    )
     private val focusedPackage = MutableStateFlow<String?>(null)
+
+    private val _accentColor = MutableStateFlow(TvLauncherUiState.DEFAULT_ACCENT)
+    val accentColor: StateFlow<Int> = _accentColor.asStateFlow()
+
+    private val _previewState = MutableStateFlow(PreviewUiState())
+    val previewState: StateFlow<PreviewUiState> = _previewState.asStateFlow()
 
     val state: StateFlow<TvLauncherUiState> = combine(
         appsRepo.apps,
@@ -88,79 +114,361 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             settings = settings,
             network = network,
             clock = clock,
-            preview = l.preview,
-            accentColor = l.accent,
+            movingPackage = l.movingPackage,
+            developerOptionsAvailable = l.developerOptionsAvailable,
             homeTick = l.homeTick,
             message = l.message,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TvLauncherUiState())
 
     init {
-        // Mostrar/ocultar apps no-TV reconfigura el repositorio (carga en IO).
         viewModelScope.launch {
             settingsStore.settings.map { it.showNonTvApps }.distinctUntilChanged()
                 .collect { appsRepo.setShowNonTvApps(it) }
         }
 
-        // Color ambiental de la app enfocada: debounce para no saturar CPU al recorrer filas rápido.
+        // Recuperación automática tras reinicio / reconexión de Wi-Fi o Ethernet:
+        // limpia los cooldowns de fallo en frío y dispara recarga inmediata del foco y del prewarm.
+        val networkOnline = container.network.state
+            .map { it !is NetworkState.Disconnected }
+            .distinctUntilChanged()
+
         viewModelScope.launch {
-            focusedPackage.debounce(FOCUS_DEBOUNCE_MS).distinctUntilChanged().collectLatest { pkg ->
-                val c = pkg?.let { appsRepo.accentColor(it) } ?: TvLauncherUiState.DEFAULT_ACCENT
-                local.update { it.copy(accent = c) }
+            var wasOffline = false
+            networkOnline.collect { online ->
+                if (online && wasOffline) {
+                    TvDiagLog.action("networkRestored", "clearing offline cooldowns and refreshing previews")
+                    previews.onNetworkRestored()
+                    _previewState.update { it.copy(imageRetryTick = it.imageRetryTick + 1) }
+                }
+                wasOffline = !online
             }
         }
 
-        // Previsualización de contenido: debounce + cancelación (flatMapLatest) + invalidación por ContentObserver.
-        viewModelScope.launch {
+        // Precalentamiento PARALELO y AISLADO (SupervisorJob): si Jellyfin no tiene NAS,
+        // Prime Video, Disney+ y Netflix cargan igualmente en paralelo sin esperar ni bloquearse.
+        // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
+        viewModelScope.launch(SupervisorJob()) {
             combine(
-                focusedPackage.debounce(FOCUS_DEBOUNCE_MS).distinctUntilChanged(),
-                settingsStore.settings.map { it.showContentPreview }.distinctUntilChanged(),
-                previews.invalidations.onStart { emit(Unit) },
-            ) { pkg, enabled, _ -> if (enabled) pkg else null }
-                .flatMapLatest { pkg ->
-                    flow {
-                        if (pkg == null) {
-                            emit(TvPreviewState.Idle)
-                        } else {
-                            emit(TvPreviewState.Loading)
-                            val items = previews.load(pkg)
-                            if (items.isNotEmpty()) {
-                                emit(TvPreviewState.Content(pkg, items))
-                            } else {
-                                val label = appsRepo.apps.value.firstOrNull { it.packageName == pkg }?.label ?: pkg
-                                emit(TvPreviewState.FallbackBanner(pkg, label, appsRepo.banner(pkg)))
+                settingsStore.settings,
+                appsRepo.apps.map { list -> list.map { it.packageName }.toSet() }.distinctUntilChanged(),
+                networkOnline,
+            ) { s, installedPkgs, online -> Triple(s, installedPkgs, online) }
+                .distinctUntilChanged { old, new ->
+                    old.third == new.third &&
+                        old.second == new.second &&
+                        old.first.showContentPreview == new.first.showContentPreview &&
+                        old.first.jellyfinUrl == new.first.jellyfinUrl &&
+                        old.first.jellyfinApiKey == new.first.jellyfinApiKey &&
+                        old.first.jellyfinUserId == new.first.jellyfinUserId &&
+                        old.first.tmdbApiKey == new.first.tmdbApiKey &&
+                        old.first.pinnedPackages == new.first.pinnedPackages
+                }
+                .collect { (s, installedPkgs, _) ->
+                    if (!s.showContentPreview) return@collect
+                    val tmdbKey = effectiveTmdbKey(s)
+                    val supportedTmdb = previews.tmdbSupportedPackages()
+                    val tmdbTargets = (s.pinnedPackages + installedPkgs)
+                        .distinct()
+                        .filter { it in supportedTmdb }
+
+                    supervisorScope {
+                        if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
+                            launch {
+                                val items = previews.load(
+                                    packageName = "org.jellyfin.androidtv",
+                                    jellyfinUrl = s.jellyfinUrl,
+                                    jellyfinApiKey = s.jellyfinApiKey,
+                                    jellyfinUserId = s.jellyfinUserId,
+                                )
+                                prewarmCardThumbnails(items)
+                            }
+                        }
+                        if (tmdbKey.isNotBlank()) {
+                            for (pkg in tmdbTargets) {
+                                launch {
+                                    val items = previews.load(pkg, tmdbApiKey = tmdbKey)
+                                    prewarmCardThumbnails(items)
+                                }
                             }
                         }
                     }
                 }
-                .collect { p -> local.update { it.copy(preview = p) } }
+        }
+
+        // Carga asíncrona SOLO cuando la app enfocada aún NO está en caché RAM (miss en frío)
+        // o cuando llega una invalidación (cambio de ajustes / reconexión de red).
+        // Los aciertos de RAM se resuelven de forma síncrona en 0 ms dentro de onAppFocused().
+        viewModelScope.launch {
+            combine(
+                focusedPackage.debounce(COLD_FETCH_DEBOUNCE_MS).distinctUntilChanged(),
+                settingsStore.settings,
+                previews.invalidations.onStart { emit(Unit) },
+            ) { pkg, settings, _ -> pkg to settings }
+                .flatMapLatest { (pkg, settings) ->
+                    flow {
+                        if (pkg == null) {
+                            emit(null)
+                            return@flow
+                        }
+                        val app = appsRepo.apps.value.firstOrNull { it.packageName == pkg }
+                        val label = app?.label ?: pkg
+                        val tmdbKey = effectiveTmdbKey(settings)
+
+                        if (!settings.showContentPreview) {
+                            emit(ambientFallback(pkg, label, app))
+                            return@flow
+                        }
+
+                        // Si ya está en RAM (p. ej. tras invalidación o arranque), emitir al instante.
+                        val cached = previews.peekCached(
+                            packageName = pkg,
+                            jellyfinUrl = settings.jellyfinUrl,
+                            jellyfinUserId = settings.jellyfinUserId,
+                            tmdbApiKey = tmdbKey,
+                        )
+                        if (cached != null) {
+                            emit(buildPreviewStateSync(pkg, label, app, cached))
+                            return@flow
+                        }
+
+                        // Mientras llega red/NAS, mostrar inmediatamente el fondo de marca de esta app.
+                        emit(ambientFallback(pkg, label, app))
+
+                        val items = previews.load(
+                            packageName = pkg,
+                            jellyfinUrl = settings.jellyfinUrl,
+                            jellyfinApiKey = settings.jellyfinApiKey,
+                            jellyfinUserId = settings.jellyfinUserId,
+                            tmdbApiKey = tmdbKey,
+                        )
+                        if (items.isNotEmpty()) {
+                            prewarmCardThumbnails(items)
+                            emit(buildPreviewStateSync(pkg, label, app, items))
+                        }
+                    }
+                }
+                .collect { p ->
+                    if (_previewState.value.preview != p) {
+                        _previewState.update { it.copy(preview = p, focusedBackdrop = null) }
+                    }
+                }
+        }
+    }
+
+    private suspend fun ambientFallback(pkg: String, label: String, app: TvAppInfo?): AppHomePreviewState.AmbientBrandOnly {
+        val banner = app?.banner ?: appsRepo.banner(pkg)
+        return AppHomePreviewState.AmbientBrandOnly(
+            packageName = pkg,
+            appLabel = label,
+            fallbackBanner = banner,
+        )
+    }
+
+    private fun buildPreviewStateSync(
+        pkg: String,
+        label: String,
+        app: TvAppInfo?,
+        items: List<PreviewMediaItem>,
+    ): AppHomePreviewState = if (items.isNotEmpty()) {
+        val (title, subtitle) = previews.sectionTexts(pkg, label)
+        AppHomePreviewState.RichContent(
+            packageName = pkg,
+            sectionTitle = title,
+            sectionSubtitle = subtitle,
+            items = items,
+            usePosterCollageWallpaper = previews.isJellyfinPackage(pkg),
+        )
+    } else {
+        AppHomePreviewState.AmbientBrandOnly(
+            packageName = pkg,
+            appLabel = label,
+            fallbackBanner = app?.banner,
+        )
+    }
+
+    /** Precarga proactiva en MemoryCache de Coil (RAM) de las 5 primeras carátulas visibles del carrusel. */
+    private fun prewarmCardThumbnails(items: List<PreviewMediaItem>) {
+        if (items.isEmpty()) return
+        val appCtx = getApplication<Application>()
+        val loader = SingletonImageLoader.get(appCtx)
+        items.take(5).forEach { item ->
+            if (item.backdropUrl.isNotBlank()) {
+                val req = ImageRequest.Builder(appCtx)
+                    .data(item.backdropUrl)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .allowHardware(true)
+                    .size(480, 270)
+                    .build()
+                loader.enqueue(req)
+            }
         }
     }
 
     // --- Navegación / foco ---
-    fun selectTab(tab: NavTab) = local.update { it.copy(tab = tab) }
-    fun goHome() = local.update { it.copy(tab = NavTab.HOME, homeTick = it.homeTick + 1) }
-    fun onAppFocused(app: TvAppInfo) { focusedPackage.value = app.packageName }
+    fun selectTab(tab: NavTab) {
+        val devAvail = if (tab == NavTab.SETTINGS) appsRepo.isDeveloperOptionsAvailable() else local.value.developerOptionsAvailable
+        TvDiagLog.nav("selectTab", "from=${local.value.tab} to=$tab devOptions=$devAvail")
+        local.update {
+            it.copy(
+                tab = tab,
+                movingPackage = null,
+                developerOptionsAvailable = devAvail,
+            )
+        }
+    }
+
+    fun goHome() {
+        TvDiagLog.nav("goHome", "from=${local.value.tab} moving=${local.value.movingPackage}")
+        local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
+    }
+
+    /**
+     * Reacción síncrona en el mismo frame (0 ms):
+     * actualiza el color acento y, si el contenido de la app ya está en RAM (LruCache),
+     * emite RichContent / AmbientBrandOnly al instante sin debounce ni salto de corrutina.
+     */
+    fun onAppFocused(app: TvAppInfo) {
+        val changed = focusedPackage.value != app.packageName
+        if (changed) {
+            TvDiagLog.focus("appFocused", "pkg=${app.packageName} label=${app.label}")
+        }
+        focusedPackage.value = app.packageName
+        if (_accentColor.value != app.accentColor) {
+            _accentColor.value = app.accentColor
+        }
+        val settings = state.value.settings
+        if (!settings.showContentPreview) {
+            val next = AppHomePreviewState.AmbientBrandOnly(app.packageName, app.label, app.banner)
+            if (_previewState.value.preview != next || _previewState.value.focusedBackdrop != null) {
+                _previewState.update { it.copy(preview = next, focusedBackdrop = null) }
+            }
+            return
+        }
+        val cached = previews.peekCached(
+            packageName = app.packageName,
+            jellyfinUrl = settings.jellyfinUrl,
+            jellyfinUserId = settings.jellyfinUserId,
+            tmdbApiKey = effectiveTmdbKey(settings),
+        )
+        if (cached != null) {
+            val next = buildPreviewStateSync(app.packageName, app.label, app, cached)
+            if (_previewState.value.preview != next || _previewState.value.focusedBackdrop != null) {
+                _previewState.update { it.copy(preview = next, focusedBackdrop = null) }
+                if (changed) {
+                    TvDiagLog.focus("previewSyncHit", "pkg=${app.packageName} items=${cached.size}")
+                }
+            }
+        } else if (_previewState.value.focusedBackdrop != null) {
+            _previewState.update { it.copy(focusedBackdrop = null) }
+        }
+    }
+
+    /** Al navegar por las tarjetas del carrusel superior, actualiza el backdrop a pantalla completa. */
+    fun onPreviewItemFocused(item: PreviewMediaItem) {
+        if (item.backdropUrl.isNotBlank() && _previewState.value.focusedBackdrop != item.backdropUrl) {
+            _previewState.update { it.copy(focusedBackdrop = item.backdropUrl) }
+        }
+    }
+
     fun clearMessage() = local.update { it.copy(message = null) }
+
+    // --- Modo mover ---
+    fun startMoving(app: TvAppInfo) {
+        TvDiagLog.action("startMoving", "pkg=${app.packageName} label=${app.label}")
+        local.update { it.copy(tab = NavTab.HOME, movingPackage = app.packageName) }
+    }
+
+    fun stopMoving() {
+        TvDiagLog.action("stopMoving", "pkg=${local.value.movingPackage}")
+        local.update { it.copy(movingPackage = null) }
+    }
+
+    fun moveApp(packageName: String, delta: Int) {
+        val s = state.value
+        val pinnedPkgs = s.pinned.mapTo(HashSet()) { it.packageName }
+        val visibleOrder = (s.pinned + s.apps.filter { it.packageName !in pinnedPkgs }).map { it.packageName }
+        val idx = visibleOrder.indexOf(packageName)
+        TvDiagLog.action("moveApp", "pkg=$packageName delta=$delta idx=$idx size=${visibleOrder.size}")
+        viewModelScope.launch { settingsStore.moveInOrder(packageName, delta, visibleOrder) }
+    }
 
     // --- Acciones sobre apps ---
     fun launchApp(app: TvAppInfo) = appsRepo.launchApp(app)
-    fun launchPreview(item: TvPreviewItem) = previews.launch(item)
+    fun launchPreview(item: PreviewMediaItem) {
+        TvDiagLog.action("launchPreview", "pkg=${item.packageName} id=${item.id} title=${item.title}")
+        previews.launch(item)
+    }
+
     fun openAppInfo(app: TvAppInfo) = appsRepo.openAppInfo(app.packageName)
     fun uninstallApp(app: TvAppInfo) = appsRepo.uninstall(app.packageName)
-    fun togglePin(app: TvAppInfo) { viewModelScope.launch { settingsStore.togglePin(app.packageName) } }
-    fun movePinned(app: TvAppInfo, delta: Int) { viewModelScope.launch { settingsStore.movePinned(app.packageName, delta) } }
+    fun togglePin(app: TvAppInfo) {
+        TvDiagLog.action("togglePin", "pkg=${app.packageName}")
+        viewModelScope.launch { settingsStore.togglePin(app.packageName) }
+    }
 
-    // --- Ajustes del sistema (Intents reales) ---
+    // --- Ajustes del sistema ---
     fun openSystemSettings() = appsRepo.openSystemSettings(Settings.ACTION_SETTINGS)
-    fun openDisplaySettings() = appsRepo.openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS)
-    fun openWifiSettings() = appsRepo.openSystemSettings(Settings.ACTION_WIFI_SETTINGS)
-    fun openAllAppsSettings() = appsRepo.openSystemSettings(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS)
+
+    fun openNetworkSettings() {
+        when (state.value.network) {
+            is NetworkState.Ethernet -> appsRepo.openSystemSettings(
+                Settings.ACTION_WIRELESS_SETTINGS,
+                Settings.ACTION_WIFI_SETTINGS,
+            )
+            else -> appsRepo.openSystemSettings(
+                Settings.ACTION_WIFI_SETTINGS,
+                Settings.ACTION_WIRELESS_SETTINGS,
+            )
+        }
+    }
+
+    fun openAllAppsSettings() = appsRepo.openSystemSettings(
+        Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS,
+        Settings.ACTION_APPLICATION_SETTINGS,
+    )
+
+    fun openDeveloperOptions() = appsRepo.openSystemSettings(
+        Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+    )
 
     // --- Ajustes persistentes ---
-    fun setIconStyle(s: IconContainerStyle) { viewModelScope.launch { settingsStore.setIconStyle(s) } }
-    fun setShowContentPreview(v: Boolean) { viewModelScope.launch { settingsStore.setShowContentPreview(v) } }
-    fun setShowNonTvApps(v: Boolean) { viewModelScope.launch { settingsStore.setShowNonTvApps(v) } }
+    fun cycleIconStyle() {
+        val values = IconContainerStyle.entries
+        val next = values[(state.value.settings.iconStyle.ordinal + 1) % values.size]
+        TvDiagLog.settings("cycleIconStyle", "next=$next")
+        viewModelScope.launch { settingsStore.setIconStyle(next) }
+    }
+
+    fun setShowContentPreview(v: Boolean) {
+        TvDiagLog.settings("setShowContentPreview", "value=$v")
+        viewModelScope.launch { settingsStore.setShowContentPreview(v) }
+    }
+
+    fun setShowNonTvApps(v: Boolean) {
+        TvDiagLog.settings("setShowNonTvApps", "value=$v")
+        viewModelScope.launch { settingsStore.setShowNonTvApps(v) }
+    }
+
+    fun saveJellyfinConfig(url: String, apiKey: String, userId: String) {
+        TvDiagLog.settings("saveJellyfinConfig", "hasUrl=${url.isNotBlank()} hasKey=${apiKey.isNotBlank()}")
+        viewModelScope.launch {
+            settingsStore.setJellyfinConfig(url, apiKey, userId)
+            previews.invalidateJellyfin()
+            local.update { it.copy(message = UiMessage(R.string.settings_provider_saved)) }
+        }
+    }
+
+    fun saveTmdbApiKey(apiKey: String) {
+        TvDiagLog.settings("saveTmdbApiKey", "hasKey=${apiKey.isNotBlank()}")
+        viewModelScope.launch {
+            settingsStore.setTmdbApiKey(apiKey)
+            previews.invalidateTmdb()
+            local.update { it.copy(message = UiMessage(R.string.settings_provider_saved)) }
+        }
+    }
+
+    fun hasBuiltInTmdbKey(): Boolean = BuildConfig.TMDB_API_KEY.isNotBlank()
 
     fun exportBackup() {
         viewModelScope.launch {
@@ -183,7 +491,10 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun effectiveTmdbKey(s: TvLauncherSettings): String =
+        s.tmdbApiKey.ifBlank { BuildConfig.TMDB_API_KEY }
+
     private companion object {
-        const val FOCUS_DEBOUNCE_MS = 190L
+        const val COLD_FETCH_DEBOUNCE_MS = 80L
     }
 }

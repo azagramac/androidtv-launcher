@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
+import dev.azagra.tvlauncher.TvDiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -46,12 +47,13 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     val apps: StateFlow<List<TvAppInfo>> = _apps
 
     private val iconCache = LruCache<String, ImageBitmap>(160)
-    private val bannerCache = LruCache<String, ImageBitmap>(24)
-    private val accentCache = LruCache<String, Int>(160)
+    private val bannerCache = LruCache<String, ImageBitmap>(160)
+    private val accentCache = LruCache<String, Pair<Int, Int>>(160)
     private val noBanner = HashSet<String>()
 
     @Volatile private var showNonTv = false
     @Volatile private var receiver: BroadcastReceiver? = null
+    @Volatile private var loadedOnce = false
     private val refreshRequests = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -60,7 +62,10 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     init {
         // Ráfagas de eventos de paquetes (instalaciones masivas) se agrupan en una sola recarga.
         scope.launch(Dispatchers.IO) {
-            refreshRequests.debounce(250).collect { _apps.value = load() }
+            refreshRequests.debounce(250).collect {
+                _apps.value = load()
+                loadedOnce = true
+            }
         }
     }
 
@@ -71,11 +76,15 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    /** Registra/desregistra el receiver con la visibilidad de la UI. */
+    /**
+     * Registra/desregistra el receiver con la visibilidad de la UI.
+     * Patrón forkyhome-launcher: evita recargar PackageManager en cada onStart si ya se cargó
+     * y no hubo cambios de paquetes, dejando el retorno a Inicio libre a 60 Hz.
+     */
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (receiver == null) register()
-            refreshRequests.tryEmit(Unit)
+            if (!loadedOnce) refreshRequests.tryEmit(Unit)
         } else {
             receiver?.let { runCatching { appContext.unregisterReceiver(it) } }
             receiver = null
@@ -125,12 +134,16 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             .map { ri ->
                 val ai = ri.activityInfo
                 val key = "${ai.packageName}/${ai.name}"
+                val (primaryAccent, secondaryAccent) = extractAccentPairSync(ai.packageName)
                 TvAppInfo(
                     packageName = ai.packageName,
                     activityName = ai.name,
                     label = ri.loadLabel(pm).toString(),
                     isTvApp = key in tvKeys,
                     icon = loadIcon(ri, key),
+                    banner = loadBannerSync(ri, ai.packageName),
+                    accentColor = primaryAccent,
+                    accentSecondaryColor = secondaryAccent,
                 )
             }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -151,17 +164,59 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         return out
     }
 
-    /** Color dominante ligero (bitmap 48x48 + Palette), cacheado. Siempre fuera del hilo principal. */
-    suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
-        accentCache.get(packageName)?.let { return@withContext it }
-        val color = runCatching {
-            val small = pm.getApplicationIcon(packageName).toBitmap(48, 48)
-            val p = Palette.from(small).maximumColorCount(8).generate()
+    /** Par de colores vibrantes (primario, secundario) para bordes y auras en gradiente (p. ej. Jellyfin violeta + cian). */
+    private fun extractAccentPairSync(packageName: String): Pair<Int, Int> {
+        accentCache.get(packageName)?.let { return it }
+        val known = KNOWN_BRAND_COLOR_PAIRS[packageName]
+        val pair = known ?: runCatching {
+            val drawable = runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+                ?: pm.getApplicationIcon(packageName)
+            val small = drawable.toBitmap(48, 48)
+            val p = Palette.from(small).maximumColorCount(12).generate()
             small.recycle()
-            (p.vibrantSwatch ?: p.dominantSwatch)?.rgb
-        }.getOrNull() ?: DEFAULT_ACCENT
-        accentCache.put(packageName, color)
-        color
+            pickVibrantPair(p)
+        }.getOrNull() ?: (DEFAULT_ACCENT to DEFAULT_ACCENT)
+        accentCache.put(packageName, pair)
+        return pair
+    }
+
+    private fun pickVibrantPair(palette: Palette): Pair<Int, Int>? {
+        val good = listOfNotNull(
+            palette.vibrantSwatch,
+            palette.lightVibrantSwatch,
+            palette.darkVibrantSwatch,
+            palette.dominantSwatch,
+        ).filter { s ->
+            val hsl = s.hsl
+            hsl[1] >= 0.25f && hsl[2] in 0.18f..0.85f
+        }
+        val primary = good.firstOrNull()?.rgb ?: palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb ?: return null
+        val secondary = good.drop(1).firstOrNull { it.rgb != primary }?.rgb ?: primary
+        return primary to secondary
+    }
+
+    suspend fun accentColor(packageName: String): Int = withContext(Dispatchers.Default) {
+        extractAccentPairSync(packageName).first
+    }
+
+    private fun loadBannerSync(ri: ResolveInfo, packageName: String): ImageBitmap? {
+        bannerCache.get(packageName)?.let { return it }
+        if (synchronized(noBanner) { packageName in noBanner }) return null
+        val drawable = runCatching { ri.activityInfo.loadBanner(pm) }.getOrNull()
+            ?: runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+        val bmp = drawable?.let { d ->
+            runCatching { d.toBitmap(BANNER_W, BANNER_H) }.getOrNull()
+        }
+        return if (bmp == null) {
+            synchronized(noBanner) { noBanner.add(packageName) }
+            null
+        } else {
+            val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            val out = (hw ?: bmp).asImageBitmap()
+            if (hw != null) bmp.recycle()
+            bannerCache.put(packageName, out)
+            out
+        }
     }
 
     /** Banner Leanback oficial de la app, o null si no declara ninguno. */
@@ -176,7 +231,9 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             synchronized(noBanner) { noBanner.add(packageName) }
             null
         } else {
-            val out = (runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bmp).asImageBitmap()
+            val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            val out = (hw ?: bmp).asImageBitmap()
+            if (hw != null) bmp.recycle()
             bannerCache.put(packageName, out)
             out
         }
@@ -187,30 +244,71 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             .addCategory(if (app.isTvApp) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
             .setComponent(ComponentName(app.packageName, app.activityName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("launchApp", "pkg=${app.packageName} act=${app.activityName} tv=${app.isTvApp} ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
     fun openAppInfo(packageName: String) {
         val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("openAppInfo", "pkg=$packageName ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
     fun uninstall(packageName: String) {
         val i = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+        val res = runCatching { appContext.startActivity(i) }
+        TvDiagLog.action("uninstall", "pkg=$packageName ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
     }
 
-    fun openSystemSettings(action: String) {
-        val i = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { appContext.startActivity(i) }
+    fun isDeveloperOptionsAvailable(): Boolean = runCatching {
+        val enabled = Settings.Global.getInt(
+            appContext.contentResolver,
+            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+            0,
+        ) == 1
+        enabled && Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).resolveActivity(pm) != null
+    }.getOrDefault(false)
+
+    /** Prueba cada Intent en orden y cae a ACTION_SETTINGS si el firmware TV no expone el acceso directo. */
+    fun openSystemSettings(vararg actions: String) {
+        val candidates = actions.toList() + Settings.ACTION_SETTINGS
+        for (action in candidates) {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val resolved = intent.resolveActivity(pm)
+            if (resolved != null) {
+                val res = runCatching { appContext.startActivity(intent) }
+                TvDiagLog.settings("openSystemSettings", "action=$action resolved=$resolved ok=${res.isSuccess} err=${res.exceptionOrNull()?.message}")
+                if (res.isSuccess) return
+            } else {
+                TvDiagLog.settings("openSystemSettings", "action=$action resolved=null (skip)")
+            }
+        }
     }
 
     private companion object {
         const val ICON_PX = 160
-        const val BANNER_W = 320
-        const val BANNER_H = 180
-        const val DEFAULT_ACCENT = 0xFF3B4A6B.toInt()
+        const val BANNER_W = 480
+        const val BANNER_H = 270
+        const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
+
+        // Pares de colores vibrantes de marca (primario -> secundario) para bordes y halos en gradiente.
+        val KNOWN_BRAND_COLOR_PAIRS = mapOf(
+            "org.jellyfin.androidtv" to (0xFF9D4EDD.toInt() to 0xFF00B4D8.toInt()),
+            "org.jellyfin.androidtv.debug" to (0xFF9D4EDD.toInt() to 0xFF00B4D8.toInt()),
+            "com.disney.disneyplus" to (0xFF00D2D3.toInt() to 0xFF1CE783.toInt()),
+            "com.amazon.amazonvideo.livingroom" to (0xFF00A8E1.toInt() to 0xFF38BDF8.toInt()),
+            "com.google.android.youtube.tv" to (0xFFFF2A2A.toInt() to 0xFFFF6B6B.toInt()),
+            "com.google.android.youtube" to (0xFFFF2A2A.toInt() to 0xFFFF6B6B.toInt()),
+            "com.android.vending" to (0xFF34A853.toInt() to 0xFF4285F4.toInt()),
+            "com.google.android.play.games" to (0xFF00C853.toInt() to 0xFF69F0AE.toInt()),
+            "com.netflix.ninja" to (0xFFE50914.toInt() to 0xFFFF4D4D.toInt()),
+            "com.wbd.stream" to (0xFF2B6CFF.toInt() to 0xFF7C3AED.toInt()),
+            "com.spotify.tv.android" to (0xFF1DB954.toInt() to 0xFF4ADE80.toInt()),
+            "com.plexapp.android" to (0xFFE5A00D.toInt() to 0xFFFDE047.toInt()),
+            "org.xbmc.kodi" to (0xFF17B2E7.toInt() to 0xFF38BDF8.toInt()),
+            "tv.twitch.android.app" to (0xFF9146FF.toInt() to 0xFFC084FC.toInt()),
+        )
     }
 }

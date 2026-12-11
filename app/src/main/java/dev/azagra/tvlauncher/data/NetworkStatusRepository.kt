@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import kotlinx.coroutines.channels.awaitClose
@@ -13,8 +14,9 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * Estado de red 100 % por eventos (default NetworkCallback). Sin escaneos activos ni polling.
- * Se registra solo mientras haya un colector y se desregistra en awaitClose.
+ * Estado de red 100 % por eventos (sin polling ni escaneos):
+ *  - `registerDefaultNetworkCallback` para transporte base (Ethernet / Wi-Fi + RSSI).
+ *  - `registerNetworkCallback` específico para `TRANSPORT_VPN` (WireGuard full-tunnel o split-tunnel).
  */
 class NetworkStatusRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -22,25 +24,101 @@ class NetworkStatusRepository(context: Context) {
     private val wifi = appContext.getSystemService(WifiManager::class.java)
 
     val state: Flow<NetworkState> = callbackFlow {
-        val callback = object : ConnectivityManager.NetworkCallback() {
+        val lock = Any()
+        val vpnNetworks = HashSet<Network>()
+        var lastDefaultCaps: NetworkCapabilities? = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+
+        fun isVpnUpLocked(): Boolean =
+            vpnNetworks.isNotEmpty() || lastDefaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
+        fun emitCurrentLocked() {
+            val vpnUp = isVpnUpLocked()
+            val caps = lastDefaultCaps
+            val next = if (caps != null) {
+                resolve(caps, vpnUp)
+            } else {
+                NetworkState.Disconnected(isVpnActive = vpnUp)
+            }
+            trySend(next)
+        }
+
+        val defaultCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(resolve(caps))
+                synchronized(lock) {
+                    lastDefaultCaps = caps
+                    emitCurrentLocked()
+                }
             }
 
             override fun onLost(network: Network) {
-                trySend(NetworkState.Disconnected)
+                synchronized(lock) {
+                    lastDefaultCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                    emitCurrentLocked()
+                }
             }
         }
-        val initial = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        trySend(initial?.let(::resolve) ?: NetworkState.Disconnected)
-        cm.registerDefaultNetworkCallback(callback)
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+
+        val vpnCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                synchronized(lock) {
+                    vpnNetworks.add(network)
+                    emitCurrentLocked()
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                synchronized(lock) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        vpnNetworks.add(network)
+                    } else {
+                        vpnNetworks.remove(network)
+                    }
+                    emitCurrentLocked()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                synchronized(lock) {
+                    vpnNetworks.remove(network)
+                    emitCurrentLocked()
+                }
+            }
+        }
+
+        val vpnRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+
+        synchronized(lock) { emitCurrentLocked() }
+        cm.registerDefaultNetworkCallback(defaultCallback)
+        runCatching { cm.registerNetworkCallback(vpnRequest, vpnCallback) }
+
+        awaitClose {
+            runCatching { cm.unregisterNetworkCallback(defaultCallback) }
+            runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+        }
     }.distinctUntilChanged().conflate()
 
-    private fun resolve(caps: NetworkCapabilities): NetworkState = when {
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkState.Ethernet
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkState.Wifi(wifiLevel(caps))
-        else -> NetworkState.Disconnected
+    private fun resolve(caps: NetworkCapabilities, vpnUp: Boolean): NetworkState = when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkState.Ethernet(isVpnActive = vpnUp)
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkState.Wifi(wifiLevel(caps), isVpnActive = vpnUp)
+        // Si activeNetwork es el propio túnel WireGuard sin transporte subyacente reportado,
+        // mantenemos el estado conectado buscando la red subyacente de Wi-Fi/Ethernet.
+        vpnUp -> resolveUnderlyingTransport()
+        else -> NetworkState.Disconnected(isVpnActive = false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveUnderlyingTransport(): NetworkState {
+        val nets = runCatching { cm.allNetworks }.getOrNull().orEmpty()
+        for (n in nets) {
+            val c = runCatching { cm.getNetworkCapabilities(n) }.getOrNull() ?: continue
+            if (c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return NetworkState.Ethernet(isVpnActive = true)
+            if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return NetworkState.Wifi(wifiLevel(c), isVpnActive = true)
+        }
+        return NetworkState.Wifi(level = 4, isVpnActive = true)
     }
 
     @Suppress("DEPRECATION")

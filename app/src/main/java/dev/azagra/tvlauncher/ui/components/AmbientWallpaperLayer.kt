@@ -1,0 +1,390 @@
+package dev.azagra.tvlauncher.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
+import coil3.toBitmap
+import dev.azagra.tvlauncher.PreviewUiState
+import dev.azagra.tvlauncher.data.AppHomePreviewState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+
+private const val BAKE_W = 960
+private const val BAKE_H = 540
+private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
+private val WallpaperBase = Color(WALLPAPER_BASE_INT)
+
+/**
+ * Caché en RAM de fondos ya horneados a 960×540 RGB_565 (copiados a textura HARDWARE):
+ * ~1 MB por fondo (máx. 12 entradas). Durante animaciones del D-Pad a 60 Hz, la Mali-G31 MP2
+ * ejecuta UN SOLO blit opaco (~1.5 ms) en lugar de 5 shaders a 1080p (~50.7 ms).
+ */
+private val bakedWallpaperCache = LruCache<String, ImageBitmap>(12)
+
+/** Libera las texturas VRAM de fondos pre-horneados (invocado solo en segundo plano por MemoryTrimPolicy). */
+internal fun clearAmbientWallpaperCache() {
+    bakedWallpaperCache.evictAll()
+}
+
+@Immutable
+private sealed interface WallpaperTarget {
+    val cacheKey: String
+    val accentInt: Int
+    data class Backdrop(val url: String, override val accentInt: Int) : WallpaperTarget {
+        override val cacheKey: String = "bd|$url|$accentInt"
+    }
+    data class PosterCollage(val packageName: String, val posterUrls: List<String>, override val accentInt: Int) : WallpaperTarget {
+        override val cacheKey: String = "col|$packageName|${posterUrls.size}|$accentInt"
+    }
+    data class BrandFallback(val packageName: String, val banner: ImageBitmap?, override val accentInt: Int) : WallpaperTarget {
+        override val cacheKey: String = "br|$packageName|${banner != null}|$accentInt"
+    }
+}
+
+/**
+ * Capa 1: Fondo ambiental pre-horneado a 960×540 RGB_565 en Dispatchers.Default.
+ *  - Compone base + brillo radial + backdrop/collage/marca + scrims UNA SOLA VEZ al cambiar de app.
+ *  - Cero shaders radiales/lineales a 1080p por frame en la Mali-G31 MP2.
+ *  - Cero FBOs offscreen (saveLayer) durante animaciones del dock o carrusel.
+ */
+@Composable
+fun AmbientWallpaperLayer(
+    previewStateFlow: StateFlow<PreviewUiState>,
+    accentColorFlow: StateFlow<Int>,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val previewState by previewStateFlow.collectAsStateWithLifecycle()
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+
+    val preview = previewState.preview
+    val focusedBackdropUrl = previewState.focusedBackdrop
+
+    // Caché por sesión del orden aleatorio del collage (evita re-mezclar al volver a Jellyfin).
+    val collageSessionCache = remember { HashMap<String, List<String>>() }
+
+    val effectiveBackdrop = if (preview is AppHomePreviewState.RichContent && !preview.usePosterCollageWallpaper) {
+        focusedBackdropUrl
+    } else {
+        null
+    }
+
+    val target: WallpaperTarget = remember(preview, effectiveBackdrop, accentInt) {
+        when (preview) {
+            is AppHomePreviewState.RichContent -> {
+                if (preview.usePosterCollageWallpaper) {
+                    val urls = preview.items.mapNotNull { it.posterUrl ?: it.backdropUrl.ifBlank { null } }
+                    if (urls.isNotEmpty()) {
+                        val key = "${preview.packageName}:${urls.size}"
+                        val shuffled = collageSessionCache.getOrPut(key) { urls.shuffled() }
+                        WallpaperTarget.PosterCollage(preview.packageName, shuffled, accentInt)
+                    } else {
+                        WallpaperTarget.BrandFallback(preview.packageName, null, accentInt)
+                    }
+                } else {
+                    val url = effectiveBackdrop?.takeIf { it.isNotBlank() }
+                        ?: preview.items.firstOrNull()?.backdropUrl.orEmpty()
+                    if (url.isNotBlank()) {
+                        WallpaperTarget.Backdrop(url, accentInt)
+                    } else {
+                        WallpaperTarget.BrandFallback(preview.packageName, null, accentInt)
+                    }
+                }
+            }
+            is AppHomePreviewState.AmbientBrandOnly -> {
+                WallpaperTarget.BrandFallback(preview.packageName, preview.fallbackBanner, accentInt)
+            }
+            null -> WallpaperTarget.BrandFallback("", null, accentInt)
+        }
+    }
+
+    // Lectura síncrona O(1) en VRAM: si ya está horneado, llega en el mismo frame sin esperar corrutina.
+    val cachedNow = bakedWallpaperCache.get(target.cacheKey)
+    var previousBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var currentBitmap by remember { mutableStateOf<ImageBitmap?>(cachedNow) }
+    val blendProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(target.cacheKey, previewState.imageRetryTick) {
+        val next = bakedWallpaperCache.get(target.cacheKey) ?: run {
+            val (baked, complete) = bakeWallpaper(context, target) ?: return@LaunchedEffect
+            if (complete) bakedWallpaperCache.put(target.cacheKey, baked)
+            baked
+        }
+        if (next === currentBitmap) return@LaunchedEffect
+        val prev = currentBitmap
+        previousBitmap = prev
+        currentBitmap = next
+        if (prev != null) {
+            blendProgress.snapTo(0f)
+            blendProgress.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            previousBitmap = null
+        } else {
+            blendProgress.snapTo(1f)
+        }
+    }
+
+    // Único Canvas sin FBO offscreen (saveLayer): durante 170 ms mezcla 2 texturas HARDWARE pre-horneadas
+    // (~3 ms GPU total); en reposo ejecuta 1 solo blit opaco (~1.5 ms GPU).
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .background(WallpaperBase),
+    ) {
+        val dst = IntSize(size.width.toInt(), size.height.toInt())
+        if (dst.width <= 0 || dst.height <= 0) return@Canvas
+        val p = blendProgress.value
+        val prev = previousBitmap
+        val curr = currentBitmap
+        if (p < 0.999f && prev != null) {
+            drawImage(image = prev, dstSize = dst, filterQuality = FilterQuality.Low)
+        }
+        if (curr != null) {
+            drawImage(
+                image = curr,
+                dstSize = dst,
+                alpha = if (prev != null) p else 1f,
+                filterQuality = FilterQuality.Low,
+            )
+        }
+    }
+}
+
+private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pair<ImageBitmap, Boolean>? =
+    withContext(Dispatchers.Default) {
+        runCatching {
+            val out = Bitmap.createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
+            val canvas = Canvas(out)
+            canvas.drawColor(WALLPAPER_BASE_INT)
+
+            // 1) Brillo radial superior-derecho del color acento (horneado una sola vez, 0 cost en GPU).
+            drawAccentGlow(canvas, target.accentInt)
+
+            // 2) Contenido principal (backdrop 16:9, collage diagonal de 12 pósteres o marca tenue).
+            val isBrand = target is WallpaperTarget.BrandFallback
+            var complete = true
+            when (target) {
+                is WallpaperTarget.Backdrop -> {
+                    val src = loadSoftwareBitmap(context, target.url, 780, 440)
+                    if (src != null) {
+                        drawCenterCrop(canvas, src, RectF(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat()), 255)
+                    } else {
+                        complete = false
+                    }
+                }
+                is WallpaperTarget.PosterCollage -> {
+                    complete = drawPosterCollage(context, canvas, target.posterUrls)
+                }
+                is WallpaperTarget.BrandFallback -> {
+                    target.banner?.let { img ->
+                        val raw = img.asAndroidBitmap()
+                        val sw = if (raw.config == Bitmap.Config.HARDWARE) {
+                            raw.copy(Bitmap.Config.ARGB_8888, false)
+                        } else {
+                            raw
+                        }
+                        val dst = RectF(
+                            BAKE_W * 0.24f,
+                            0f,
+                            BAKE_W.toFloat(),
+                            BAKE_H * 0.74f,
+                        )
+                        drawCenterCrop(canvas, sw, dst, (255 * 0.30f).toInt())
+                        if (sw !== raw) sw.recycle()
+                    }
+                }
+            }
+
+            // 3) Doble scrim de legibilidad (vertical + horizontal) horneado directamente en el bitmap.
+            drawReadabilityScrims(canvas, isBrand)
+
+            // 4) Convertir a textura HARDWARE (en VRAM, sin subidas por frame ni presión en el heap Java).
+            val hw = runCatching { out.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            val bmp = if (hw != null) {
+                out.recycle()
+                hw.asImageBitmap()
+            } else {
+                out.asImageBitmap()
+            }
+            bmp to complete
+        }.getOrNull()
+    }
+
+private fun drawAccentGlow(canvas: Canvas, accentInt: Int) {
+    val c0 = withAlpha(accentInt, 0.28f)
+    val c1 = withAlpha(accentInt, 0.08f)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        shader = RadialGradient(
+            BAKE_W * 0.76f,
+            BAKE_H * 0.18f,
+            BAKE_W * 0.65f,
+            intArrayOf(c0, c1, 0x00000000),
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawRect(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat(), paint)
+}
+
+private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUrls: List<String>): Boolean {
+    if (posterUrls.isEmpty()) return false
+    val uniqueUrls = posterUrls.distinct().take(12)
+    val bitmaps = coroutineScope {
+        uniqueUrls.map { url ->
+            async(Dispatchers.IO) { url to loadSoftwareBitmap(context, url, 160, 240) }
+        }.awaitAll().toMap()
+    }
+    val loaded = uniqueUrls.mapNotNull { bitmaps[it] }
+    if (loaded.isEmpty()) return false
+
+    canvas.save()
+    val areaLeft = BAKE_W * 0.16f
+    val areaWidth = BAKE_W * 0.84f
+    val areaHeight = BAKE_H * 0.88f
+    val pivotX = areaLeft + areaWidth / 2f
+    val pivotY = areaHeight / 2f
+    canvas.translate(pivotX, pivotY)
+    canvas.rotate(-14f)
+    canvas.scale(1.25f, 1.25f)
+    canvas.translate(-pivotX, -pivotY)
+
+    val gap = 12f
+    val cols = 6
+    val rows = 2
+    val tileW = (areaWidth - gap * (cols - 1)) / cols
+    val tileH = tileW * 1.5f
+    val alphaInt = (255 * 0.24f).toInt()
+    for (r in 0 until rows) {
+        for (c in 0 until cols) {
+            val bmp = loaded[(r * cols + c) % loaded.size]
+            val x = areaLeft + c * (tileW + gap)
+            val y = r * (tileH + gap)
+            drawCenterCrop(canvas, bmp, RectF(x, y, x + tileW, y + tileH), alphaInt)
+        }
+    }
+    canvas.restore()
+    return true
+}
+
+private fun drawReadabilityScrims(canvas: Canvas, isBrand: Boolean) {
+    val vColors = if (isBrand) {
+        intArrayOf(
+            withAlpha(WALLPAPER_BASE_INT, 0.70f),
+            withAlpha(WALLPAPER_BASE_INT, 0.20f),
+            withAlpha(WALLPAPER_BASE_INT, 0.72f),
+            withAlpha(WALLPAPER_BASE_INT, 0.96f),
+            WALLPAPER_BASE_INT,
+        )
+    } else {
+        intArrayOf(
+            withAlpha(WALLPAPER_BASE_INT, 0.72f),
+            withAlpha(WALLPAPER_BASE_INT, 0.30f),
+            withAlpha(WALLPAPER_BASE_INT, 0.80f),
+            withAlpha(WALLPAPER_BASE_INT, 0.95f),
+            withAlpha(WALLPAPER_BASE_INT, 0.98f),
+        )
+    }
+    val vStops = if (isBrand) {
+        floatArrayOf(0f, 0.24f, 0.55f, 0.74f, 1f)
+    } else {
+        floatArrayOf(0f, 0.28f, 0.54f, 0.74f, 1f)
+    }
+    val vPaint = Paint(Paint.DITHER_FLAG).apply {
+        shader = LinearGradient(0f, 0f, 0f, BAKE_H.toFloat(), vColors, vStops, Shader.TileMode.CLAMP)
+    }
+    canvas.drawRect(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat(), vPaint)
+
+    val hColors = if (isBrand) {
+        intArrayOf(
+            WALLPAPER_BASE_INT,
+            WALLPAPER_BASE_INT,
+            withAlpha(WALLPAPER_BASE_INT, 0.62f),
+            0x00000000,
+            0x00000000,
+        )
+    } else {
+        intArrayOf(
+            withAlpha(WALLPAPER_BASE_INT, 0.86f),
+            withAlpha(WALLPAPER_BASE_INT, 0.52f),
+            0x00000000,
+            0x00000000,
+        )
+    }
+    val hStops = if (isBrand) {
+        floatArrayOf(0f, 0.24f, 0.48f, 0.78f, 1f)
+    } else {
+        floatArrayOf(0f, 0.42f, 0.76f, 1f)
+    }
+    val hPaint = Paint(Paint.DITHER_FLAG).apply {
+        shader = LinearGradient(0f, 0f, BAKE_W.toFloat(), 0f, hColors, hStops, Shader.TileMode.CLAMP)
+    }
+    canvas.drawRect(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat(), hPaint)
+}
+
+private fun drawCenterCrop(canvas: Canvas, src: Bitmap, dst: RectF, alpha: Int) {
+    if (src.width <= 0 || src.height <= 0) return
+    val scale = max(dst.width() / src.width, dst.height() / src.height)
+    val cropW = (dst.width() / scale).toInt().coerceIn(1, src.width)
+    val cropH = (dst.height() / scale).toInt().coerceIn(1, src.height)
+    val left = (src.width - cropW) / 2
+    val top = (src.height - cropH) / 2
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+        this.alpha = alpha
+    }
+    canvas.drawBitmap(src, Rect(left, top, left + cropW, top + cropH), dst, paint)
+}
+
+private suspend fun loadSoftwareBitmap(context: Context, url: String, w: Int, h: Int): Bitmap? = runCatching {
+    val loader = SingletonImageLoader.get(context)
+    val req = ImageRequest.Builder(context)
+        .data(url)
+        .size(w, h)
+        .bitmapConfig(Bitmap.Config.RGB_565)
+        .allowHardware(false)
+        .build()
+    val img = loader.execute(req).image ?: return null
+    val bmp = img.toBitmap()
+    if (bmp.config == Bitmap.Config.HARDWARE) bmp.copy(Bitmap.Config.RGB_565, false) else bmp
+}.getOrNull()
+
+private fun withAlpha(argb: Int, alpha: Float): Int {
+    val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
+    return (argb and 0x00FFFFFF) or (a shl 24)
+}

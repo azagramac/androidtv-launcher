@@ -10,3 +10,7 @@ build/
 *.jks
 *.keystore
 keystore.properties
+__pycache__/
+*.pyc
+bench-*.json
+*.log
