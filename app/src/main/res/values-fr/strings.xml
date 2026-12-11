@@ -42,4 +42,22 @@
     <string name="section_jellyfin_subtitle">Films et séries sur votre serveur local</string>
     <string name="section_app_title">Nouveautés sur %1$s</string>
     <string name="section_app_subtitle">Dernières sorties et populaires</string>
+    <string name="settings_section_providers">Fournisseurs de contenu</string>
+    <string name="settings_provider_jellyfin">Serveur Jellyfin</string>
+    <string name="settings_provider_tmdb">API TMDB</string>
+    <string name="settings_provider_configured">Configuré</string>
+    <string name="settings_provider_builtin">Intégrée</string>
+    <string name="settings_provider_not_set">Non configuré</string>
+    <string name="settings_provider_saved">Fournisseur enregistré</string>
+    <string name="dialog_jellyfin_title">Configurer Jellyfin</string>
+    <string name="dialog_jellyfin_url">URL du serveur (ex. http://192.168.1.100:8096)</string>
+    <string name="dialog_jellyfin_token">Clé API / Jeton</string>
+    <string name="dialog_jellyfin_user">ID utilisateur (optionnel, détecté automatiquement)</string>
+    <string name="dialog_tmdb_title">Configurer TMDB</string>
+    <string name="dialog_tmdb_key">Clé API (v3) ou jeton d\'accès (v4)</string>
+    <string name="dialog_tmdb_hint">Laissez vide pour utiliser la clé intégrée si disponible. Astuce : collez depuis la télécommande Google TV.</string>
+    <string name="dialog_jellyfin_hint">Créez une clé dans Jellyfin → Tableau de bord → Clés API. Astuce : collez depuis la télécommande Google TV.</string>
+    <string name="action_save">Enregistrer</string>
+    <string name="action_clear">Effacer</string>
+    <string name="action_cancel">Annuler</string>
 </resources>

@@ -42,4 +42,22 @@
     <string name="section_jellyfin_subtitle">ローカルサーバーの映画と番組</string>
     <string name="section_app_title">%1$s の新着</string>
     <string name="section_app_subtitle">最新作と人気作品</string>
+    <string name="settings_section_providers">コンテンツプロバイダー</string>
+    <string name="settings_provider_jellyfin">Jellyfin サーバー</string>
+    <string name="settings_provider_tmdb">TMDB API</string>
+    <string name="settings_provider_configured">設定済み</string>
+    <string name="settings_provider_builtin">内蔵</string>
+    <string name="settings_provider_not_set">未設定</string>
+    <string name="settings_provider_saved">プロバイダー設定を保存しました</string>
+    <string name="dialog_jellyfin_title">Jellyfin を設定</string>
+    <string name="dialog_jellyfin_url">サーバー URL（例: http://192.168.1.100:8096）</string>
+    <string name="dialog_jellyfin_token">API キー / トークン</string>
+    <string name="dialog_jellyfin_user">ユーザー ID（任意・自動検出）</string>
+    <string name="dialog_tmdb_title">TMDB を設定</string>
+    <string name="dialog_tmdb_key">API キー (v3) または読み取りトークン (v4)</string>
+    <string name="dialog_tmdb_hint">空欄の場合は内蔵キーを使用します。ヒント: スマホの Google TV リモコンから貼り付け可能です。</string>
+    <string name="dialog_jellyfin_hint">Jellyfin → ダッシュボード → API キーで作成してください。ヒント: Google TV リモコンから貼り付け可能です。</string>
+    <string name="action_save">保存</string>
+    <string name="action_clear">消去</string>
+    <string name="action_cancel">キャンセル</string>
 </resources>

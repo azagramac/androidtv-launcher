@@ -42,4 +42,22 @@
     <string name="section_jellyfin_subtitle">本地服务器上的电影和剧集</string>
     <string name="section_app_title">%1$s 精选内容</string>
     <string name="section_app_subtitle">最新上线与热门推荐</string>
+    <string name="settings_section_providers">内容提供商</string>
+    <string name="settings_provider_jellyfin">Jellyfin 服务器</string>
+    <string name="settings_provider_tmdb">TMDB API</string>
+    <string name="settings_provider_configured">已配置</string>
+    <string name="settings_provider_builtin">内置</string>
+    <string name="settings_provider_not_set">未配置</string>
+    <string name="settings_provider_saved">已保存提供商设置</string>
+    <string name="dialog_jellyfin_title">配置 Jellyfin</string>
+    <string name="dialog_jellyfin_url">服务器地址（如 http://192.168.1.100:8096）</string>
+    <string name="dialog_jellyfin_token">API 密钥 / 令牌</string>
+    <string name="dialog_jellyfin_user">用户 ID（可选，自动检测）</string>
+    <string name="dialog_tmdb_title">配置 TMDB</string>
+    <string name="dialog_tmdb_key">API 密钥 (v3) 或读取令牌 (v4)</string>
+    <string name="dialog_tmdb_hint">留空则使用内置密钥（如有）。提示：可通过手机 Google TV 遥控器粘贴。</string>
+    <string name="dialog_jellyfin_hint">请在 Jellyfin → 控制台 → API 密钥中生成。提示：可通过手机 Google TV 遥控器粘贴。</string>
+    <string name="action_save">保存</string>
+    <string name="action_clear">清除</string>
+    <string name="action_cancel">取消</string>
 </resources>

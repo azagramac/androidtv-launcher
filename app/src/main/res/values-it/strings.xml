@@ -42,4 +42,22 @@
     <string name="section_jellyfin_subtitle">Film e serie sul tuo server locale</string>
     <string name="section_app_title">Novità su %1$s</string>
     <string name="section_app_subtitle">Ultime uscite e popolari</string>
+    <string name="settings_section_providers">Provider di contenuti</string>
+    <string name="settings_provider_jellyfin">Server Jellyfin</string>
+    <string name="settings_provider_tmdb">API TMDB</string>
+    <string name="settings_provider_configured">Configurato</string>
+    <string name="settings_provider_builtin">Integrata</string>
+    <string name="settings_provider_not_set">Non configurato</string>
+    <string name="settings_provider_saved">Provider salvato</string>
+    <string name="dialog_jellyfin_title">Configura Jellyfin</string>
+    <string name="dialog_jellyfin_url">URL server (es. http://192.168.1.100:8096)</string>
+    <string name="dialog_jellyfin_token">Chiave API / Token</string>
+    <string name="dialog_jellyfin_user">ID utente (opzionale, rilevato automaticamente)</string>
+    <string name="dialog_tmdb_title">Configura TMDB</string>
+    <string name="dialog_tmdb_key">Chiave API (v3) o Token di lettura (v4)</string>
+    <string name="dialog_tmdb_hint">Lascia vuoto per usare la chiave integrata se disponibile. Consiglio: incolla dal telecomando Google TV.</string>
+    <string name="dialog_jellyfin_hint">Crea una chiave in Jellyfin → Dashboard → Chiavi API. Consiglio: incolla dal telecomando Google TV.</string>
+    <string name="action_save">Salva</string>
+    <string name="action_clear">Cancella</string>
+    <string name="action_cancel">Annulla</string>
 </resources>
