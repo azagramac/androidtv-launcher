@@ -129,7 +129,7 @@ jobs:
 
           EFFECTIVE_VERSION="${TAG#v}"
           BASE_SEMVER="${EFFECTIVE_VERSION%%-*}"
-          RELEASE_NAME="Android TV Launcher ${TAG}"
+          RELEASE_NAME="${TAG}"
           BUILD_NUM="${DEV_BUILD_NUM}"
           if [[ "${TAG}" =~ -testing\.([0-9]+)$ ]]; then
             BUILD_NUM="${BASH_REMATCH[1]}"

@@ -47,4 +47,4 @@ The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 2. Decodes the release keystore from GitHub Secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`, optional `KEY_ALIAS`).
 3. Runs `:app:testDebugUnitTest` and `:app:lintRelease` (uploads Lint reports artifact and writes a summary table).
 4. Builds the signed release APK (`-PappVersionName=... -PrequireReleaseSigning=true -PtmdbApiKey=...`), verifies the signature with `apksigner`, inspects badging with `aapt2`, confirms `assets/dexopt/baseline.prof` is packaged for ART `speed-profile`, and generates a `.sha256` checksum.
-5. Publishes a GitHub Release (`master` / clean tags → Latest Stable; `develop` / `-*` tags → Pre-release) and optionally sends the APK to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+5. Publishes a GitHub Release (`master` / clean tags → Latest Stable `androidtv-launcher-v<semver>-release.apk`; `develop` / `-*` tags → Pre-release `v<semver>-testing.<N>` / `androidtv-launcher-v<semver>-develop-<N>.apk` with a per-version build counter) and optionally sends the APK to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).

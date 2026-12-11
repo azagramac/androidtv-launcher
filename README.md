@@ -61,7 +61,7 @@
 - **Compact Quick Settings & WireGuard VPN Badge:** Shows a compact green lock **`VPN`** badge next to the Wi-Fi/Ethernet icon **only when a VPN (`TRANSPORT_VPN` / WireGuard) is active**, plus direct system shortcuts (Network, All Apps, System Settings, auto-detected Developer Options) and one-click JSON backup/restore (`tv_launcher_backup.json`).
 
 ### ⚡ Verified 60 FPS on Modest TV GPUs & NAND Flash Longevity
-- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Full-screen wallpapers (`960×540` `RGB_565` → `HARDWARE` with `170 ms` zero-FBO blend) and subtle SDF card halos (`96×64` `HARDWARE`) are pre-baked off the main thread and cached in VRAM, while cached app previews resolve synchronously in **`0–1 ms`** (zero debounce) with proactive Coil `MemoryCache` thumbnail prewarming.
+- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Full-screen wallpapers (`960×540` `RGB_565` → `HARDWARE` with `170 ms` zero-FBO, zero-overdraw blend), subtle SDF card halos (`96×64` `HARDWARE`), and a fixed-height zero-bounce `120 ms` contextual carousel resolve cached app previews synchronously in **`0–1 ms`** (zero debounce) with proactive Coil `MemoryCache` thumbnail prewarming.
 - **Zero Root/Dock Recompositions & Smart `MemoryTrimPolicy`:** Isolated `StateFlow`s keep D-Pad moves off the root composable, and VRAM caches are released only when backgrounded under memory pressure—never while Home is on screen.
 - **NAND Flash Protection:** Coil 3 runs **RAM-only** (`CachePolicy.DISABLED`, 25% heap cache), feedless apps cache `emptyList()` in RAM, and JSON metadata writes to disk only when content actually changes (24 h TMDB / 2 h Jellyfin TTL).
 - **R8 + Automatic ART `speed-profile`:** Ships minified, resource-shrunk, and bundled with `assets/dexopt/baseline.prof` (`androidx.profileinstaller`), automatically compiled to `speed-profile` by Android 14 on first idle.
@@ -72,14 +72,14 @@
 
 Measured across an identical Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with [`tools/bench.py`](tools/bench.py) (`dumpsys gfxinfo framestats`):
 
-| Metric | Initial Baseline (Build 13) | Pre-Baked GPU (Build 26 · 3-series median) | Improvement |
+| Metric | Initial Baseline (Build 13) | Pre-Baked GPU (`v1.0.1` · Build 2) | Improvement |
 | --- | :---: | :---: | :---: |
-| **Frames rendered (10 s)** | 261 *(Build 15)* | **506** | **+94%** |
-| **Janky frames** | 85.96% | **2.63%** | **32.7× lower** |
+| **Frames rendered (10 s)** | 261 *(Build 15)* | **509** | **+95%** |
+| **Janky frames** | 85.96% | **2.63%** *(2.14% hot)* | **32.7× – 40.2× lower** |
 | **Missed Vsync** | 140 *(Build 15)* | **0** | **100% eliminated** |
 | **Slow bitmap uploads** | 2 *(Build 14)* | **0** | **0 uploads** |
-| **Total P50 / P90 / P99** | 113 / 212 / 400 ms | **21 / 25 / 53 ms** | **5.4× – 8.5× faster** |
-| **GPU P50 / P90 / P95 / P99** | > 50 ms *(Build 15)* | **10 / 13 / 14 / 15 ms** | **99.6% ≤ 16 ms · 60 FPS** |
+| **Total P50 / P90 / P95 / P99** | 113 / 212 / 267 / 400 ms | **20 / 23 / 26 / 53 ms** | **5.7× – 10.3× faster** |
+| **GPU P50 / P90 / P95 / P99** | > 50 ms *(Build 15)* | **10 / 13 / 14 / 15 ms** | **99.8% ≤ 15 ms · 60 FPS** |
 | **Cached preview latency** | ~100 ms *(debounce)* | **0–1 ms** | **RAM sync hit** |
 
 ---
@@ -101,7 +101,7 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 2. Install via ADB and set as default Home screen (fully reversible back to `com.google.android.tvlauncher`):
    ```bash
    adb connect <TV_BOX_IP>:5555
-   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.0-release.apk
+   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.1-release.apk
    adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
    adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
    ```
@@ -113,7 +113,7 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 
 | Document | Contents |
 | --- | --- |
-| **[Architecture & Benchmarks](docs/ARCHITECTURE.md)** | 3-layer Compose TV architecture, manual DI (`TvLauncherContainer`), pre-baked GPU pipeline, NAND preservation, `MemoryTrimPolicy`, and full Build 13 → 26 benchmark history |
+| **[Architecture & Benchmarks](docs/ARCHITECTURE.md)** | 3-layer Compose TV architecture, manual DI (`TvLauncherContainer`), pre-baked GPU pipeline, NAND preservation, `MemoryTrimPolicy`, and full Build 13 → `v1.0.1` benchmark history |
 | **[Content Providers (Jellyfin & TMDB)](docs/PROVIDERS.md)** | Step-by-step guide to obtain Jellyfin & TMDB keys, configure them from Quick Settings, and how automatic `speed-profile` works |
 | **[ADB Deployment, Profiling & Revert](docs/DEPLOYMENT.md)** | ADB install, replacing/reverting `com.google.android.tvlauncher`, `speed-profile`, `TvLauncherDiag` logcat, and automated A/B benchmarking with [`tools/bench.py`](tools/bench.py) |
 | **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1`, `TMDB_API_KEY` & keystore signing, Baseline Profile verification, and GitHub Actions release workflow |
@@ -123,5 +123,5 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 ## 🔒 Privacy & Status
 
 - **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (your own local Jellyfin server and optional TMDB API key).
-- **Current Version:** `v1.0.0` (`master` for stable releases, `develop` for testing pre-releases).
+- **Current Version:** `v1.0.1` (`master` for stable releases, `develop` for testing pre-releases).
 - **Maintainer:** [@azagramac](https://github.com/azagramac)
