@@ -7,9 +7,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -104,12 +104,11 @@ private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
 private val CardBaseDark = Color(0xFF0B0E11)
 
-private const val GLOW_SPREAD_X_DP = 14f
-private const val GLOW_SPREAD_Y_DP = 24f
+private const val GLOW_SPREAD_X_DP = 13f
+private const val GLOW_SPREAD_Y_DP = 20f
 
-// Caché RAM de halos SDF redondeados pre-horneados (128×84 ARGB_8888 -> HARDWARE, ~42 KB c/u):
-// ilumina las 4 esquinas y todo el contorno con precisión, cae a 0x00000000 antes de tocar tarjetas vecinas
-// y cuesta 1 solo blit bilineal en la Mali-G31 MP2 (0 shaders radiales por frame).
+// Caché RAM de halos SDF sutiles pre-horneados (96×64 ARGB_8888 -> HARDWARE, ~24 KB c/u):
+// resplandor suave y elegante en el contorno sin manchar vecinas ni sobrecargar la Mali-G31 MP2.
 private val cardGlowCache = LruCache<Long, ImageBitmap>(32)
 
 /** Libera las texturas VRAM de halos pre-horneados (invocado solo en segundo plano por MemoryTrimPolicy). */
@@ -123,8 +122,8 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
     val key = ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
     cardGlowCache.get(key)?.let { return it }
 
-    val w = 128
-    val h = 84
+    val w = 96
+    val h = 64
     val cw = CARD_WIDTH.value
     val ch = CARD_HEIGHT.value
     val cr = cornerDp.coerceIn(4f, ch / 2f)
@@ -166,7 +165,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
             }
 
             if (distNorm < 1f) {
-                val alpha = (0.58f * (1f - distNorm).pow(2.1f) * 255f).toInt().coerceIn(0, 255)
+                val alpha = (0.34f * (1f - distNorm).pow(2.6f) * 255f).toInt().coerceIn(0, 255)
                 // Degradado diagonal idéntico al borde activo (Offset.Zero -> Offset(width, height)).
                 val xf = x.toFloat() / (w - 1)
                 val u = (xf * 0.65f + yf * 0.35f).coerceIn(0f, 1f)
@@ -192,11 +191,16 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
 }
 
 /**
- * Desplazamiento amortiguado estilo tvOS para filas y cuadrículas: mantiene un margen cómodo
- * para que las tarjetas entren y salgan con fluidez sin saltos secos.
+ * Desplazamiento amortiguado continuo estilo tvOS calibrado a 60 Hz (16.67 ms):
+ *  - `scrollAnimationSpec` con resorte suave preserva la velocidad al encadenar pulsaciones rápidas
+ *    izquierda/derecha sin frenar en seco entre icono e icono.
  */
 @OptIn(ExperimentalFoundationApi::class)
 internal object TvSmoothBringIntoViewSpec : BringIntoViewSpec {
+    @Deprecated("Overrides parent BringIntoViewSpec.scrollAnimationSpec")
+    override val scrollAnimationSpec: AnimationSpec<Float> =
+        spring(dampingRatio = 0.92f, stiffness = 260f)
+
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val leadingTarget = containerSize * 0.16f
         val trailingLimit = containerSize * 0.84f
@@ -236,12 +240,12 @@ fun AppDockCard(
 
     val scale = animateFloatAsState(
         targetValue = if (isMoving) 1.10f else if (isFocused) 1.07f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
         label = "dockCardScale",
     )
     val glowStrength = animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec = tween(140),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 340f),
         label = "dockCardGlow",
     )
 
