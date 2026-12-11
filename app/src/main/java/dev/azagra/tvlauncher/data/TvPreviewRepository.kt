@@ -188,7 +188,12 @@ class TvPreviewRepository(context: Context) {
         }.getOrDefault(emptyList())
 
         TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
-        if (items.isNotEmpty()) cache.put(cacheKey, items)
+        // Cacheamos también emptyList() en RAM para apps sin feed (YouTube, TDT Spain, TV, Spotify, Play Store)
+        // para que volver a pasar por ellas responda en 0 ms sin repetir consultas ni logs.
+        val isDynamicFeed = isJellyfinPackage(packageName) || tmdb.providerFor(packageName) != null
+        if (items.isNotEmpty() || !isDynamicFeed) {
+            cache.put(cacheKey, items)
+        }
         items
     }
 

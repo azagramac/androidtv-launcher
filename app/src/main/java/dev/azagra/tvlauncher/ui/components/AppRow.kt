@@ -1,6 +1,12 @@
 package dev.azagra.tvlauncher.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RadialGradient as AndroidRadialGradient
+import android.graphics.Shader as AndroidShader
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -61,10 +67,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -92,6 +103,71 @@ import kotlinx.coroutines.launch
 private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
 private val CardBaseDark = Color(0xFF0B0E11)
+
+// Caché RAM de halos duales pre-horneados (128×84 ARGB_8888, ~42 KB c/u):
+// evita evaluar 2 shaders radiales con sqrt() por frame en la Mali-G31 MP2.
+private val cardGlowCache = LruCache<Long, ImageBitmap>(32)
+
+private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): ImageBitmap {
+    val pArgb = primaryColor.toArgb()
+    val sArgb = secondaryColor.toArgb()
+    val key = (pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)
+    cardGlowCache.get(key)?.let { return it }
+
+    val w = 128
+    val h = 84
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = AndroidCanvas(bmp)
+    val cx = w / 2f
+    val cy = h / 2f
+    val rX = w * 0.48f
+    val scaleY = (h * 0.48f) / rX
+
+    fun withA(argb: Int, a: Float): Int = (argb and 0x00FFFFFF) or (((a * 255f).toInt().coerceIn(0, 255)) shl 24)
+
+    c.save()
+    c.scale(1f, scaleY, cx, cy)
+    val leftX = w * 0.36f
+    val leftY = cy - (h * 0.04f) / scaleY
+    val pPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+        shader = AndroidRadialGradient(
+            leftX,
+            leftY,
+            rX,
+            intArrayOf(withA(pArgb, 0.44f), withA(pArgb, 0.22f), withA(pArgb, 0.05f), 0x00000000),
+            floatArrayOf(0f, 0.48f, 0.80f, 1f),
+            AndroidShader.TileMode.CLAMP,
+        )
+    }
+    c.drawCircle(leftX, leftY, rX, pPaint)
+
+    if (sArgb != pArgb) {
+        val rightX = w * 0.64f
+        val rightY = cy + (h * 0.04f) / scaleY
+        val sPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+            shader = AndroidRadialGradient(
+                rightX,
+                rightY,
+                rX,
+                intArrayOf(withA(sArgb, 0.40f), withA(sArgb, 0.20f), withA(sArgb, 0.05f), 0x00000000),
+                floatArrayOf(0f, 0.48f, 0.80f, 1f),
+                AndroidShader.TileMode.CLAMP,
+            )
+        }
+        c.drawCircle(rightX, rightY, rX, sPaint)
+    }
+    c.restore()
+
+    val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+    val out = if (hw != null) {
+        bmp.recycle()
+        hw.asImageBitmap()
+    } else {
+        bmp.asImageBitmap()
+    }
+    cardGlowCache.put(key, out)
+    return out
+}
 
 /**
  * Desplazamiento amortiguado estilo tvOS para filas y cuadrículas: mantiene un margen cómodo
@@ -160,32 +236,12 @@ fun AppDockCard(
             modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawWithCache {
-                    // Precalculamos todos los pinceles una sola vez: CERO asignaciones y CERO recomposiciones por frame.
-                    // Dos focos ligeramente separados (30%/70%) para abrazar con igual intensidad las 4 esquinas redondeadas.
-                    val spreadX = 30.dp.toPx()
-                    val spreadY = 28.dp.toPx()
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val radiusX = (size.width * 0.54f) + spreadX
-                    val scaleY = ((size.height / 2f) + spreadY) / radiusX
-                    val leftCenter = Offset(size.width * 0.30f, size.height * 0.42f)
-                    val rightCenter = Offset(size.width * 0.70f, size.height * 0.58f)
-
-                    val primaryGlow = Brush.radialGradient(
-                        0.0f to primaryColor.copy(alpha = 0.42f),
-                        0.48f to primaryColor.copy(alpha = 0.22f),
-                        0.80f to primaryColor.copy(alpha = 0.06f),
-                        1.0f to Color.Transparent,
-                        center = leftCenter,
-                        radius = radiusX,
-                    )
-                    val secondaryGlow = Brush.radialGradient(
-                        0.0f to secondaryColor.copy(alpha = 0.38f),
-                        0.48f to secondaryColor.copy(alpha = 0.20f),
-                        0.80f to secondaryColor.copy(alpha = 0.05f),
-                        1.0f to Color.Transparent,
-                        center = rightCenter,
-                        radius = radiusX,
-                    )
+                    // Halo dual pre-horneado en textura HARDWARE: 1 solo blit bilineal por frame (0 shaders radiales en GPU).
+                    val spreadX = 32.dp.toPx().toInt()
+                    val spreadY = 28.dp.toPx().toInt()
+                    val glowBitmap = getOrBakeCardGlow(primaryColor, secondaryColor)
+                    val glowOffset = IntOffset(-spreadX, -spreadY)
+                    val glowSize = IntSize(size.width.toInt() + spreadX * 2, size.height.toInt() + spreadY * 2)
 
                     val borderRadius = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
                     val idleStroke = Stroke(width = 1.dp.toPx())
@@ -202,14 +258,13 @@ fun AppDockCard(
                     onDrawWithContent {
                         val g = glowStrength.value
                         if (g > 0.01f) {
-                            withTransform({
-                                scale(scaleX = 1f, scaleY = scaleY, pivot = center)
-                            }) {
-                                drawCircle(brush = primaryGlow, radius = radiusX, center = leftCenter, alpha = g)
-                                if (secondaryColor != primaryColor) {
-                                    drawCircle(brush = secondaryGlow, radius = radiusX, center = rightCenter, alpha = g)
-                                }
-                            }
+                            drawImage(
+                                image = glowBitmap,
+                                dstOffset = glowOffset,
+                                dstSize = glowSize,
+                                alpha = g,
+                                filterQuality = FilterQuality.Low,
+                            )
                         }
                         drawContent()
                         if (g > 0.01f) {
