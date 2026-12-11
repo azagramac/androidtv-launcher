@@ -58,7 +58,8 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 
 **Solution:**
 - `AmbientWallpaperLayer` bakes the complete wallpaper composition **once per `(target, accentColor)`** on `Dispatchers.Default` into a **`960×540` `Bitmap.Config.RGB_565`** bitmap, copies it to **`Bitmap.Config.HARDWARE`** (pure VRAM, ~1 MB each), and caches up to `12` entries in RAM (`LruCache`).
-- During D-Pad animations, Compose renders **a single opaque `Image` blit** (`ContentScale.FillBounds`, `FilterQuality.Low`) and transitions between pre-baked `960×540` `HARDWARE` wallpapers via a **zero-FBO `170 ms` dual-blit `Canvas` alpha blend**—with zero `Crossfade` offscreen FBOs (`saveLayer`) and zero per-frame gradient shaders.
+- During D-Pad animations, Compose renders **a single opaque `Canvas` blit** (`FilterQuality.Low`) without any redundant `.background()` fill underneath opaque `RGB_565` textures (saving `2.07M` pixels/frame of fillrate), and transitions between pre-baked `960×540` `HARDWARE` wallpapers via a **zero-FBO `170 ms` dual-blit alpha blend**—with zero `Crossfade` offscreen FBOs (`saveLayer`) and zero per-frame gradient shaders.
+- **`ContextualContentRow` Zero-Bounce Fixed-Height Pipeline:** An invariant outer `Box` (`156.dp + 92.sp`) and always-reserved subtitle baselines prevent vertical re-layout across `RichContent` ↔ `RichContent` and `RichContent` ↔ `AmbientBrandOnly`. Transitions run purely in `graphicsLayer` (`120 ms` `FastOutSlowInEasing`, `0f → 1f` from `AmbientBrandOnly`, `0.72f → 1f` between `RichContent`, **`translationY = 0f`**) with zero `spring` bounce, persistent per-app `HashMap<String, LazyListState>`, and zero translucent card overdraw on feedless apps.
 
 ### 2. Pre-Baked Dual-Color Card Glow (`AppRow.kt`)
 - Each focused `AppDockCard` pre-bakes a **diagonal-matched rounded-rectangle subtle SDF halo** (`primaryColor` top-left → `secondaryColor` bottom-right, identical to `activeBorderBrush`) into a **`96×64` `ARGB_8888` → `HARDWARE`** texture cached in `cardGlowCache` (`LruCache(32)`, ~24 KB each, peak alpha `0.34f`, `pow(2.6)` falloff).
@@ -76,22 +77,22 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 
 Measured via `tools/bench.py` (`dumpsys gfxinfo dev.azagra.tvlauncher framestats`) across an identical 10-second Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with ART `speed-profile`:
 
-| Metric (`dev.azagra.tvlauncher`) | Build 13 | Build 14 | Build 15 *(1080p shaders)* | Build 18 *(pre-baked)* | Build 19 *(VPN + Trim)* | Build 20 *(14dp glow)* | Build 22 *(boot fix)* | Build 25 *(SDF glow + i18n)* | **Build 26 *(60 Hz + 0 ms RAM, 3 series)*** | Total Gain (B13 → B26) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Frames rendered (10 s)** | — | 260 | 261 | 425 | 410.5 | 408 | 420 | 416 | **506** | **+94%** vs B15 |
-| **Janky frames** | 85.96% | 43.85% | 87.36% | 8.00% | 9.39% | 10.67% | 9.05% | 9.18% | **2.63%** | **32.7× lower** |
-| **Missed Vsync** | — | — | 140 | 0 | 0 | 0 | 0 | 0 | **0** | **100% eliminated** |
-| **Slow bitmap uploads** | — | 2 | 1 | 0 | 0 | 0 | 0 | 0 | **0** | **0 uploads** |
-| **Total P50 (median)** | 113 ms | 65 ms | 85 ms | 18 ms | 18.0 ms | 18.5 ms | 19 ms | 19 ms | **21 ms** | **5.4× faster** |
-| **Total P90** | 212 ms | 117 ms | 121 ms | 27 ms | 26.5 ms | 27.5 ms | 26 ms | 29 ms | **25 ms** | **8.5× faster** |
-| **Total P95** | 267 ms | 129 ms | 133 ms | 32 ms | 32.0 ms | 33.0 ms | 32 ms | 38 ms | **34 ms** | **7.9× faster** |
-| **Total P99** | 400 ms | 150 ms | 150 ms | 48 ms | 54.5 ms | 53.0 ms | 57 ms | 61 ms | **53 ms** | **7.5× faster** |
-| **GPU P50 (median)** | — | — | 50.7 ms | 8 ms | 8.0 ms | 8.5 ms | 8 ms | 8 ms | **10 ms** | **5.1× faster** |
-| **GPU P90 / P95** | — | — | > 50 ms | 12 / 13 ms | 12.0 / 13.5 ms | 12.5 / 13.0 ms | 12 / 13 ms | 12 / 14 ms | **13 / 14 ms** | **< 16.67 ms** |
-| **GPU P99** | — | — | > 50 ms | 15 ms | 14.5 ms | 15.0 ms | 14 ms | 16 ms | **15 ms** | **99.6% ≤ 16 ms** |
-| **Cold start to focus** | — | — | 299 ms | 297 ms | 301 ms | 312 ms | 329 ms | 422 ms | **310 ms** | `speed-profile` AOT |
+| Metric (`dev.azagra.tvlauncher`) | Build 13 | Build 14 | Build 15 *(1080p shaders)* | Build 18 *(pre-baked)* | Build 22 *(boot fix)* | Build 25 *(SDF + i18n)* | Build 26 *(`v1.0.0`)* | **`v1.0.1` Build 2 *(zero-bounce)*** | Total Gain (B13 → `v1.0.1`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **Frames rendered (10 s)** | — | 260 | 261 | 425 | 420 | 416 | 506 | **509** | **+95%** vs B15 |
+| **Janky frames** | 85.96% | 43.85% | 87.36% | 8.00% | 9.05% | 9.18% | 2.63% | **2.63%** *(2.14% hot)* | **32.7× – 40.2× lower** |
+| **Missed Vsync** | — | — | 140 | 0 | 0 | 0 | 0 | **0** | **100% eliminated** |
+| **Slow bitmap uploads** | — | 2 | 1 | 0 | 0 | 0 | 0 | **0** | **0 uploads** |
+| **Total P50 (median)** | 113 ms | 65 ms | 85 ms | 18 ms | 19 ms | 19 ms | 21 ms | **20 ms** | **5.7× faster** |
+| **Total P90** | 212 ms | 117 ms | 121 ms | 27 ms | 26 ms | 29 ms | 25 ms | **23 ms** | **9.2× faster** |
+| **Total P95** | 267 ms | 129 ms | 133 ms | 32 ms | 32 ms | 38 ms | 34 ms | **26 ms** | **10.3× faster** |
+| **Total P99** | 400 ms | 150 ms | 150 ms | 48 ms | 57 ms | 61 ms | 53 ms | **53 ms** *(48 ms hot)* | **7.5× – 8.3× faster** |
+| **GPU P50 (median)** | — | — | 50.7 ms | 8 ms | 8 ms | 8 ms | 10 ms | **10 ms** | **5.1× faster** |
+| **GPU P90 / P95** | — | — | > 50 ms | 12 / 13 ms | 12 / 13 ms | 12 / 14 ms | 13 / 14 ms | **13 / 14 ms** | **< 16.67 ms** |
+| **GPU P99** | — | — | > 50 ms | 15 ms | 14 ms | 16 ms | 15 ms | **15 ms** | **99.8% ≤ 15 ms** |
+| **Cold start to focus** | — | — | 299 ms | 297 ms | 329 ms | 422 ms | 310 ms | **306 ms** | `speed-profile` AOT |
 
-> **Note on Total P50 (`21 ms`) vs. GPU P50 (`10 ms`):** Synthetic ADB key injection (`adb shell input keyevent`) adds ~10 ms of input-event timestamp skew (`High input latency`), whereas actual GPU frame execution is **`10 ms` median / `15 ms` P99** (`99.6% ≤ 16 ms`, only `2 / 506` frames `> 16 ms`), with **`0` Missed Vsyncs** and **`30.35 MB`** GPU memory (including proactive Coil thumbnail prewarming, well under the `99.53 MB` cap).
+> **Note on Total P50 (`20 ms`) vs. GPU P50 (`10 ms`):** Synthetic ADB key injection (`adb shell input keyevent`) adds ~10 ms of input-event timestamp skew (`High input latency`), whereas actual GPU frame execution is **`10 ms` median / `15 ms` P99** (`99.8% ≤ 15 ms`, only `1 / 513` frame at `17 ms`), with **`0` Missed Vsyncs** across 6 consecutive series and **`26.6 MB`** GPU memory (down from `30.35 MB` in `v1.0.0`, well under the `99.53 MB` cap).
 
 ---
 

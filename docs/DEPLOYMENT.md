@@ -26,7 +26,7 @@ adb devices
 Download the signed APK from [GitHub Releases](https://github.com/azagramac/androidtv-launcher/releases/latest) (or build locally) and install it:
 
 ```bash
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.0-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.1-release.apk
 ```
 
 *(If installing a local build: `adb -s <TV_BOX_IP>:5555 install -r app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*

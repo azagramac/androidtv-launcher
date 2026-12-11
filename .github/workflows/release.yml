@@ -101,6 +101,10 @@ jobs:
             exit 1
           fi
 
+          git fetch --tags --force >/dev/null 2>&1 || true
+          LAST_DEV_NUM=$(git tag -l "v${BASE_VERSION}-testing.*" | sed -n "s/^v${BASE_VERSION//./\\.}-testing\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
+          DEV_BUILD_NUM=$(( ${LAST_DEV_NUM:-0} + 1 ))
+
           IS_PRERELEASE="false"
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
@@ -117,7 +121,7 @@ jobs:
                 IS_PRERELEASE="true"
               fi
             elif [ "${IS_PRERELEASE}" = "true" ]; then
-              TAG="v${BASE_VERSION}-testing.${GITHUB_RUN_NUMBER}"
+              TAG="v${BASE_VERSION}-testing.${DEV_BUILD_NUM}"
             else
               TAG="v${BASE_VERSION}"
             fi
@@ -125,17 +129,23 @@ jobs:
 
           EFFECTIVE_VERSION="${TAG#v}"
           BASE_SEMVER="${EFFECTIVE_VERSION%%-*}"
-          RELEASE_NAME="Android TV Launcher ${TAG}"
+          RELEASE_NAME="${TAG}"
+          BUILD_NUM="${DEV_BUILD_NUM}"
+          if [[ "${TAG}" =~ -testing\.([0-9]+)$ ]]; then
+            BUILD_NUM="${BASH_REMATCH[1]}"
+          fi
           if [ "${IS_PRERELEASE}" = "true" ]; then
             MAKE_LATEST="false"
-            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-develop-${GITHUB_RUN_NUMBER}.apk"
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-develop-${BUILD_NUM}.apk"
           else
             MAKE_LATEST="true"
+            BUILD_NUM="${GITHUB_RUN_NUMBER}"
             APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-release.apk"
           fi
 
           echo "version=${EFFECTIVE_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "make_latest=${MAKE_LATEST}" >> "${GITHUB_OUTPUT}"
           echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
@@ -364,7 +374,7 @@ jobs:
           IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
           VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
-          RUN_NUM: ${{ github.run_number }}
+          RUN_NUM: ${{ steps.meta.outputs.build_number }}
         if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: |
           set -euo pipefail

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,10 +67,13 @@ import kotlinx.coroutines.flow.StateFlow
 // 4 tarjetas visibles + asomo de la 5ª en canvas Android TV de 960 dp de ancho (4*198 + 3*16 + 48 = 888 dp).
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
+private const val CONTENT_TRANSITION_MS = 120
+private const val CONTENT_SWITCH_START_ALPHA = 0.72f
 
 /**
  * Capa 2: Encabezado dinámico + carrusel horizontal 16:9 de novedades por aplicación.
  * Colecciona su propio StateFlow para no recomponer TvLauncherRoot ni AppDock al mover el D-Pad.
+ * Mantiene altura fija reservada y transición pura de opacidad (120 ms, cero rebote, cero overdraw en AmbientBrandOnly).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,73 +91,102 @@ fun ContextualContentRow(
     val accentInt by accentColorFlow.collectAsStateWithLifecycle()
     val accentColor = remember(accentInt) { dynamicAccentTokens(Color(accentInt)).buttonContainer }
 
-    val rich = previewState.preview as? AppHomePreviewState.RichContent
-    if (rich == null || rich.items.isEmpty()) {
-        Spacer(modifier = modifier.fillMaxWidth())
-        return
+    // Altura invariante (156 dp fijos + 92 sp de líneas tipográficas) para evitar cualquier re-layout vertical.
+    val density = LocalDensity.current
+    val reservedHeight = remember(density) {
+        156.dp + with(density) { 92.sp.toDp() }
     }
 
-    // Estado de scroll horizontal independiente por app (vuelve a la posición exacta sin saltos).
+    // Estado de scroll horizontal independiente por app (persiste incluso al pasar por apps sin contenido).
     val listStates = remember { HashMap<String, LazyListState>() }
-    val listState = remember(rich.packageName) { listStates.getOrPut(rich.packageName) { LazyListState() } }
 
-    // Transición suave en graphicsLayer (cero FBOs dobles, cero recomposiciones por frame).
-    val enterProgress = remember { Animatable(1f) }
-    LaunchedEffect(rich.packageName) {
-        enterProgress.snapTo(0f)
-        enterProgress.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+    val rich = (previewState.preview as? AppHomePreviewState.RichContent)
+        ?.takeIf { it.items.isNotEmpty() }
+
+    val contentAlpha = remember { Animatable(if (rich != null) 1f else 0f) }
+    val renderedPkg = remember { mutableStateOf(rich?.packageName) }
+
+    LaunchedEffect(rich?.packageName) {
+        if (rich != null) {
+            val startAlpha = if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
+            if (renderedPkg.value != rich.packageName) {
+                contentAlpha.snapTo(startAlpha)
+                renderedPkg.value = rich.packageName
+            }
+            contentAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
+            )
+        } else {
+            renderedPkg.value = null
+            contentAlpha.snapTo(0f)
+        }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                val p = enterProgress.value
-                alpha = 0.72f + 0.28f * p
-                translationY = (1f - p) * 10.dp.toPx()
-            },
-        verticalArrangement = Arrangement.Bottom,
+            .height(reservedHeight),
+        contentAlignment = Alignment.BottomStart,
     ) {
-        Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
-            Text(
-                text = rich.sectionTitle,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (rich.sectionSubtitle.isNotBlank()) {
-                Text(
-                    text = rich.sectionSubtitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                    color = Color.White.copy(alpha = 0.70f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+        if (rich != null) {
+            val listState = remember(rich.packageName) {
+                listStates.getOrPut(rich.packageName) { LazyListState() }
             }
-        }
 
-        CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
-            LazyRow(
-                state = listState,
-                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val pendingPkgSwitch = renderedPkg.value != rich.packageName
+                        alpha = when {
+                            pendingPkgSwitch && renderedPkg.value == null -> 0f
+                            pendingPkgSwitch -> CONTENT_SWITCH_START_ALPHA
+                            else -> contentAlpha.value
+                        }
+                    },
+                verticalArrangement = Arrangement.Bottom,
             ) {
-                itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
-                    MediaPreviewCard(
-                        item = item,
-                        retryTick = previewState.imageRetryTick,
-                        accentColor = accentColor,
-                        upFocus = upFocus,
-                        downFocus = downFocus,
-                        onFocused = { onItemFocused(item) },
-                        onClick = { onItemClick(item) },
-                        modifier = if (index == 0) Modifier.focusRequester(carouselFocus) else Modifier,
+                Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
+                    Text(
+                        text = rich.sectionTitle,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Text(
+                        text = rich.sectionSubtitle.ifBlank { " " },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = Color.White.copy(alpha = if (rich.sectionSubtitle.isNotBlank()) 0.70f else 0f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+
+                CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
+                    LazyRow(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
+                            MediaPreviewCard(
+                                item = item,
+                                retryTick = previewState.imageRetryTick,
+                                accentColor = accentColor,
+                                upFocus = upFocus,
+                                downFocus = downFocus,
+                                onFocused = { onItemFocused(item) },
+                                onClick = { onItemClick(item) },
+                                modifier = if (index == 0) Modifier.focusRequester(carouselFocus) else Modifier,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -180,7 +211,7 @@ private fun MediaPreviewCard(
 
     val scale = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+        animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
         label = "mediaCardScale",
     )
 
@@ -258,15 +289,13 @@ private fun MediaPreviewCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 7.dp),
         )
-        if (item.subtitle.isNotBlank()) {
-            Text(
-                text = item.subtitle,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                color = Color.White.copy(alpha = 0.65f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 1.dp),
-            )
-        }
+        Text(
+            text = item.subtitle.ifBlank { " " },
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+            color = Color.White.copy(alpha = if (item.subtitle.isNotBlank()) 0.65f else 0f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 1.dp),
+        )
     }
 }

@@ -26,8 +26,8 @@ android {
         applicationId = "dev.azagra.tvlauncher"
         minSdk = 34
         targetSdk = 34
-        versionCode = 1
-        versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+        versionCode = 2
+        versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.1"
         buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "\\\"")}\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
