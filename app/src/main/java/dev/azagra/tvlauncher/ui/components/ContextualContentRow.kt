@@ -40,7 +40,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,13 +67,13 @@ import kotlinx.coroutines.flow.StateFlow
 // 4 tarjetas visibles + asomo de la 5ª en canvas Android TV de 960 dp de ancho (4*198 + 3*16 + 48 = 888 dp).
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
-private const val CONTENT_TRANSITION_MS = 140
-private const val CONTENT_SWITCH_START_ALPHA = 0.38f
+private const val CONTENT_TRANSITION_MS = 120
+private const val CONTENT_SWITCH_START_ALPHA = 0.72f
 
 /**
  * Capa 2: Encabezado dinámico + carrusel horizontal 16:9 de novedades por aplicación.
  * Colecciona su propio StateFlow para no recomponer TvLauncherRoot ni AppDock al mover el D-Pad.
- * Mantiene altura fija reservada y transición pura de opacidad (140 ms, cero rebote, cero FBOs).
+ * Mantiene altura fija reservada y transición pura de opacidad (120 ms, cero rebote, cero overdraw en AmbientBrandOnly).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -101,36 +100,26 @@ fun ContextualContentRow(
     // Estado de scroll horizontal independiente por app (persiste incluso al pasar por apps sin contenido).
     val listStates = remember { HashMap<String, LazyListState>() }
 
-    val activeRich = (previewState.preview as? AppHomePreviewState.RichContent)
+    val rich = (previewState.preview as? AppHomePreviewState.RichContent)
         ?.takeIf { it.items.isNotEmpty() }
 
-    // Retiene el último RichContent durante los 140 ms de fundido de salida hacia AmbientBrandOnly.
-    var displayedRich by remember { mutableStateOf(activeRich) }
-    if (activeRich != null) {
-        displayedRich = activeRich
-    }
+    val contentAlpha = remember { Animatable(if (rich != null) 1f else 0f) }
+    val renderedPkg = remember { mutableStateOf(rich?.packageName) }
 
-    val contentAlpha = remember { Animatable(if (activeRich != null) 1f else 0f) }
-    val renderedPkg = remember { mutableStateOf(activeRich?.packageName) }
-
-    LaunchedEffect(activeRich?.packageName, activeRich != null) {
-        if (activeRich != null) {
-            val pkgChanged = renderedPkg.value != null && renderedPkg.value != activeRich.packageName
-            if (pkgChanged && contentAlpha.value > CONTENT_SWITCH_START_ALPHA) {
-                contentAlpha.snapTo(CONTENT_SWITCH_START_ALPHA)
+    LaunchedEffect(rich?.packageName) {
+        if (rich != null) {
+            val startAlpha = if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
+            if (renderedPkg.value != rich.packageName) {
+                contentAlpha.snapTo(startAlpha)
+                renderedPkg.value = rich.packageName
             }
-            renderedPkg.value = activeRich.packageName
             contentAlpha.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
             )
         } else {
-            contentAlpha.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
-            )
             renderedPkg.value = null
-            displayedRich = null
+            contentAlpha.snapTo(0f)
         }
     }
 
@@ -140,7 +129,6 @@ fun ContextualContentRow(
             .height(reservedHeight),
         contentAlignment = Alignment.BottomStart,
     ) {
-        val rich = displayedRich
         if (rich != null) {
             val listState = remember(rich.packageName) {
                 listStates.getOrPut(rich.packageName) { LazyListState() }
@@ -149,16 +137,12 @@ fun ContextualContentRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusProperties { canFocus = activeRich != null }
                     .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        val switching = activeRich != null &&
-                            renderedPkg.value != null &&
-                            renderedPkg.value != activeRich.packageName
-                        alpha = if (switching) {
-                            minOf(contentAlpha.value, CONTENT_SWITCH_START_ALPHA)
-                        } else {
-                            contentAlpha.value
+                        val pendingPkgSwitch = renderedPkg.value != rich.packageName
+                        alpha = when {
+                            pendingPkgSwitch && renderedPkg.value == null -> 0f
+                            pendingPkgSwitch -> CONTENT_SWITCH_START_ALPHA
+                            else -> contentAlpha.value
                         }
                     },
                 verticalArrangement = Arrangement.Bottom,

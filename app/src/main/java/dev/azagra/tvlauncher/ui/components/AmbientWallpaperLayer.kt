@@ -14,7 +14,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -161,26 +160,28 @@ fun AmbientWallpaperLayer(
         }
     }
 
-    // Único Canvas sin FBO offscreen (saveLayer): durante 170 ms mezcla 2 texturas HARDWARE pre-horneadas
-    // (~3 ms GPU total); en reposo ejecuta 1 solo blit opaco (~1.5 ms GPU).
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .background(WallpaperBase),
-    ) {
+    // Único Canvas sin FBO offscreen (saveLayer) ni .background() redundante (ahorra 2.07M px/frame):
+    // las texturas RGB_565 ya son 100% opacas; solo pinta WallpaperBase si aún no hay textura horneada.
+    Canvas(modifier = modifier.fillMaxSize()) {
         val dst = IntSize(size.width.toInt(), size.height.toInt())
         if (dst.width <= 0 || dst.height <= 0) return@Canvas
         val p = blendProgress.value
         val prev = previousBitmap
         val curr = currentBitmap
+        if (curr == null && prev == null) {
+            drawRect(WallpaperBase)
+            return@Canvas
+        }
         if (p < 0.999f && prev != null) {
             drawImage(image = prev, dstSize = dst, filterQuality = FilterQuality.Low)
+        } else if (curr == null) {
+            drawRect(WallpaperBase)
         }
         if (curr != null) {
             drawImage(
                 image = curr,
                 dstSize = dst,
-                alpha = if (prev != null) p else 1f,
+                alpha = if (prev != null && p < 0.999f) p else 1f,
                 filterQuality = FilterQuality.Low,
             )
         }
