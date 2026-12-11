@@ -41,6 +41,7 @@ data class UiMessage(@StringRes val resId: Int, val arg: String? = null)
 data class PreviewUiState(
     val preview: AppHomePreviewState? = null,
     val focusedBackdrop: String? = null,
+    val imageRetryTick: Int = 0,
 )
 
 /**
@@ -133,6 +134,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 if (online && wasOffline) {
                     TvDiagLog.action("networkRestored", "clearing offline cooldowns and refreshing previews")
                     previews.onNetworkRestored()
+                    _previewState.update { it.copy(imageRetryTick = it.imageRetryTick + 1) }
                 }
                 wasOffline = !online
             }
@@ -240,7 +242,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 .collect { p ->
-                    _previewState.value = PreviewUiState(preview = p, focusedBackdrop = null)
+                    _previewState.update { it.copy(preview = p, focusedBackdrop = null) }
                 }
         }
     }

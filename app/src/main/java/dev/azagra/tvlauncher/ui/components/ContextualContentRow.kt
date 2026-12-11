@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -124,6 +125,7 @@ fun ContextualContentRow(
                 itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
                     MediaPreviewCard(
                         item = item,
+                        retryTick = previewState.imageRetryTick,
                         accentColor = accentColor,
                         upFocus = upFocus,
                         downFocus = downFocus,
@@ -141,6 +143,7 @@ fun ContextualContentRow(
 @Composable
 private fun MediaPreviewCard(
     item: PreviewMediaItem,
+    retryTick: Int,
     accentColor: Color,
     upFocus: FocusRequester,
     downFocus: FocusRequester,
@@ -200,12 +203,14 @@ private fun MediaPreviewCard(
             ),
         ) {
             Box(Modifier.fillMaxSize()) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                key(retryTick) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 item.playbackProgress?.let { p ->
                     Box(
                         Modifier

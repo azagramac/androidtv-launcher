@@ -135,16 +135,16 @@ fun AmbientWallpaperLayer(
 
     var currentBitmap by remember { mutableStateOf<ImageBitmap?>(bakedWallpaperCache.get(target.cacheKey)) }
 
-    LaunchedEffect(target.cacheKey) {
+    LaunchedEffect(target.cacheKey, previewState.imageRetryTick) {
         bakedWallpaperCache.get(target.cacheKey)?.let { cached ->
             currentBitmap = cached
             return@LaunchedEffect
         }
-        val baked = bakeWallpaper(context, target)
-        if (baked != null) {
+        val (baked, complete) = bakeWallpaper(context, target) ?: return@LaunchedEffect
+        if (complete) {
             bakedWallpaperCache.put(target.cacheKey, baked)
-            currentBitmap = baked
         }
+        currentBitmap = baked
     }
 
     val bmp = currentBitmap
@@ -163,7 +163,7 @@ fun AmbientWallpaperLayer(
     }
 }
 
-private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): ImageBitmap? =
+private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pair<ImageBitmap, Boolean>? =
     withContext(Dispatchers.Default) {
         runCatching {
             val out = Bitmap.createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
@@ -175,15 +175,18 @@ private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Im
 
             // 2) Contenido principal (backdrop 16:9, collage diagonal de 12 pósteres o marca tenue).
             val isBrand = target is WallpaperTarget.BrandFallback
+            var complete = true
             when (target) {
                 is WallpaperTarget.Backdrop -> {
                     val src = loadSoftwareBitmap(context, target.url, 780, 440)
                     if (src != null) {
                         drawCenterCrop(canvas, src, RectF(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat()), 255)
+                    } else {
+                        complete = false
                     }
                 }
                 is WallpaperTarget.PosterCollage -> {
-                    drawPosterCollage(context, canvas, target.posterUrls)
+                    complete = drawPosterCollage(context, canvas, target.posterUrls)
                 }
                 is WallpaperTarget.BrandFallback -> {
                     target.banner?.let { img ->
@@ -210,12 +213,13 @@ private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Im
 
             // 4) Convertir a textura HARDWARE (en VRAM, sin subidas por frame ni presión en el heap Java).
             val hw = runCatching { out.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
-            if (hw != null) {
+            val bmp = if (hw != null) {
                 out.recycle()
                 hw.asImageBitmap()
             } else {
                 out.asImageBitmap()
             }
+            bmp to complete
         }.getOrNull()
     }
 
@@ -235,8 +239,8 @@ private fun drawAccentGlow(canvas: Canvas, accentInt: Int) {
     canvas.drawRect(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat(), paint)
 }
 
-private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUrls: List<String>) {
-    if (posterUrls.isEmpty()) return
+private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUrls: List<String>): Boolean {
+    if (posterUrls.isEmpty()) return false
     val uniqueUrls = posterUrls.distinct().take(12)
     val bitmaps = coroutineScope {
         uniqueUrls.map { url ->
@@ -244,7 +248,7 @@ private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUr
         }.awaitAll().toMap()
     }
     val loaded = uniqueUrls.mapNotNull { bitmaps[it] }
-    if (loaded.isEmpty()) return
+    if (loaded.isEmpty()) return false
 
     canvas.save()
     val areaLeft = BAKE_W * 0.16f
@@ -272,6 +276,7 @@ private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUr
         }
     }
     canvas.restore()
+    return true
 }
 
 private fun drawReadabilityScrims(canvas: Canvas, isBrand: Boolean) {
