@@ -56,6 +56,11 @@ private val WallpaperBase = Color(WALLPAPER_BASE_INT)
  */
 private val bakedWallpaperCache = LruCache<String, ImageBitmap>(12)
 
+/** Libera las texturas VRAM de fondos pre-horneados (invocado solo en segundo plano por MemoryTrimPolicy). */
+internal fun clearAmbientWallpaperCache() {
+    bakedWallpaperCache.evictAll()
+}
+
 @Immutable
 private sealed interface WallpaperTarget {
     val cacheKey: String

@@ -108,6 +108,11 @@ private val CardBaseDark = Color(0xFF0B0E11)
 // evita evaluar 2 shaders radiales con sqrt() por frame en la Mali-G31 MP2.
 private val cardGlowCache = LruCache<Long, ImageBitmap>(32)
 
+/** Libera las texturas VRAM de halos pre-horneados (invocado solo en segundo plano por MemoryTrimPolicy). */
+internal fun clearCardGlowCache() {
+    cardGlowCache.evictAll()
+}
+
 private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): ImageBitmap {
     val pArgb = primaryColor.toArgb()
     val sArgb = secondaryColor.toArgb()

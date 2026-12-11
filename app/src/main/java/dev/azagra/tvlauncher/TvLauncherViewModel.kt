@@ -53,7 +53,7 @@ data class TvLauncherUiState(
     val apps: List<TvAppInfo> = emptyList(),
     val pinned: List<TvAppInfo> = emptyList(),
     val settings: TvLauncherSettings = TvLauncherSettings(),
-    val network: NetworkState = NetworkState.Disconnected,
+    val network: NetworkState = NetworkState.Disconnected(),
     val clock: ClockState = ClockState(""),
     val movingPackage: String? = null,
     val developerOptionsAvailable: Boolean = false,
@@ -332,7 +332,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openNetworkSettings() {
         when (state.value.network) {
-            NetworkState.Ethernet -> appsRepo.openSystemSettings(
+            is NetworkState.Ethernet -> appsRepo.openSystemSettings(
                 Settings.ACTION_WIRELESS_SETTINGS,
                 Settings.ACTION_WIFI_SETTINGS,
             )

@@ -13,6 +13,8 @@ import dev.azagra.tvlauncher.data.SystemClockRepository
 import dev.azagra.tvlauncher.data.TvAppRepository
 import dev.azagra.tvlauncher.data.TvPreviewRepository
 import dev.azagra.tvlauncher.data.TvSettingsStore
+import dev.azagra.tvlauncher.ui.components.clearAmbientWallpaperCache
+import dev.azagra.tvlauncher.ui.components.clearCardGlowCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +27,9 @@ class TvLauncherContainer(app: Application) {
     val previews = TvPreviewRepository(app)
     val network = NetworkStatusRepository(app)
     val clock = SystemClockRepository(app)
+
+    @Volatile
+    var isHomeVisible: Boolean = false
 }
 
 class TvLauncherApp : Application(), SingletonImageLoader.Factory {
@@ -35,6 +40,15 @@ class TvLauncherApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         container = TvLauncherContainer(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized && MemoryTrimPolicy.shouldRelease(level, container.isHomeVisible)) {
+            clearAmbientWallpaperCache()
+            clearCardGlowCache()
+            TvDiagLog.lifecycle("trimMemory", "level=$level cachesCleared=true")
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

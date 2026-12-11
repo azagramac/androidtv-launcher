@@ -75,8 +75,8 @@ fun SettingsDrawer(
     val sheetShape = RoundedCornerShape(28.dp)
     val accentColor = accent.buttonContainer
 
-    val (netIcon, netLabel, netStatus) = when (network) {
-        NetworkState.Ethernet -> Triple(
+    val (netIcon, netLabel, baseNetStatus) = when (network) {
+        is NetworkState.Ethernet -> Triple(
             Icons.Rounded.Lan,
             stringResource(R.string.settings_network),
             stringResource(R.string.network_ethernet),
@@ -86,12 +86,13 @@ fun SettingsDrawer(
             stringResource(R.string.settings_wifi),
             stringResource(R.string.network_connected),
         )
-        NetworkState.Disconnected -> Triple(
+        is NetworkState.Disconnected -> Triple(
             Icons.Rounded.SignalWifiOff,
             stringResource(R.string.settings_network),
             stringResource(R.string.network_disconnected),
         )
     }
+    val netStatus = if (network.isVpnActive) "$baseNetStatus • VPN" else baseNetStatus
 
     val styleLabel = when (settings.iconStyle) {
         IconContainerStyle.ROUNDED_22 -> stringResource(R.string.style_rounded)
@@ -149,7 +150,7 @@ fun SettingsDrawer(
             onClick = onNetwork,
             modifier = Modifier.focusRequester(firstItemFocus),
             trailing = netStatus,
-            selected = network != NetworkState.Disconnected,
+            selected = network !is NetworkState.Disconnected,
             accentColor = accentColor,
         )
         ActionRow(Icons.Rounded.Apps, stringResource(R.string.settings_all_apps), onAllApps, accentColor = accentColor)

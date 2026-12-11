@@ -64,15 +64,17 @@ sealed interface AppHomePreviewState {
 }
 
 sealed interface NetworkState {
-    @Immutable
-    data object Disconnected : NetworkState
+    val isVpnActive: Boolean
 
     @Immutable
-    data object Ethernet : NetworkState
+    data class Disconnected(override val isVpnActive: Boolean = false) : NetworkState
+
+    @Immutable
+    data class Ethernet(override val isVpnActive: Boolean = false) : NetworkState
 
     /** level en 0..4 */
     @Immutable
-    data class Wifi(val level: Int) : NetworkState
+    data class Wifi(val level: Int, override val isVpnActive: Boolean = false) : NetworkState
 }
 
 @Immutable

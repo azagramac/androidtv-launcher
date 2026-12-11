@@ -32,7 +32,7 @@ TvLauncherApp (Manual DI + Coil 3 RAM-Only SingletonImageLoader)
      ├─ TvAppRepository          PackageManager (IO, load-once + ACTION_PACKAGE_* receiver) + LruCache (icon/banner/accent pair)
      ├─ TvPreviewRepository      Isolated modular feeds: Jellyfin REST API -> TvProvider (guarded) -> TMDB -> RAM LruCache
      │   └─ TmdbCatalogRepository  Parallel /discover/tv + /discover/movie (watch_region=ES, es-ES)
-     ├─ NetworkStatusRepository  Default NetworkCallback (Ethernet / Wi-Fi RSSI levels)
+     ├─ NetworkStatusRepository  Default NetworkCallback (Ethernet / Wi-Fi RSSI) + TRANSPORT_VPN callback (WireGuard)
      ├─ SystemClockRepository    BroadcastReceiver (TIME_TICK / TIME_CHANGED / TIMEZONE_CHANGED)
      └─ TvSettingsStore          DataStore Preferences (no-op guarded writes)
           │
@@ -69,6 +69,7 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 - Splitting `accentColor` and `previewState` out of `TvLauncherUiState` into dedicated `StateFlow`s guarantees that moving Left/Right in `AppDock` or `AppGrid` **never recomposes `TvLauncherRoot` or the list container**.
 - Bidirectional D-Pad `up`/`down` targets are resolved dynamically via lambdas inside `focusProperties`.
 - `TvAppRepository.setUiVisible(true)` adopts the `forkyhome-launcher` pattern: skips reloading `PackageManager` on `onStart` if already loaded and no package broadcast occurred.
+- **Smart Memory Trim (`MemoryTrimPolicy.kt`):** `TvLauncherApp.onTrimMemory()` never evicts pre-baked VRAM wallpaper or glow caches while Home is visible (`isHomeVisible == true`); it only releases them when backgrounded under memory pressure (`TRIM_MEMORY_BACKGROUND` / `RUNNING_LOW` / `RUNNING_CRITICAL`).
 
 ### Verified Live Telemetry (Nokia Streaming Box 8010, `1920×1080 @ 60 Hz`)
 

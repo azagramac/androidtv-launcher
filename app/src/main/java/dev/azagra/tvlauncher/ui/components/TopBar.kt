@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkWifi1Bar
 import androidx.compose.material.icons.rounded.NetworkWifi2Bar
 import androidx.compose.material.icons.rounded.NetworkWifi3Bar
@@ -45,7 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.NavTab
@@ -113,6 +116,10 @@ fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NetworkIndicator(network)
+            if (network.isVpnActive) {
+                Spacer(Modifier.width(8.dp))
+                VpnActiveBadge()
+            }
             Spacer(Modifier.width(10.dp))
             Text(
                 text = clock.formattedTime,
@@ -179,10 +186,39 @@ private fun NavPill(
 }
 
 @Composable
+private fun VpnActiveBadge() {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Color(0xFF30D158))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = "VPN",
+            tint = Color(0xFF06290F),
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = "VPN",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color(0xFF06290F),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun NetworkIndicator(network: NetworkState) {
     val (icon, desc) = when (network) {
-        NetworkState.Ethernet -> Icons.Rounded.Lan to stringResource(R.string.network_ethernet)
-        NetworkState.Disconnected -> Icons.Rounded.SignalWifiOff to stringResource(R.string.network_disconnected)
+        is NetworkState.Ethernet -> Icons.Rounded.Lan to stringResource(R.string.network_ethernet)
+        is NetworkState.Disconnected -> Icons.Rounded.SignalWifiOff to stringResource(R.string.network_disconnected)
         is NetworkState.Wifi -> when (network.level) {
             0 -> Icons.Rounded.SignalWifi0Bar
             1 -> Icons.Rounded.NetworkWifi1Bar

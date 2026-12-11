@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         TvDiagLog.lifecycle("onStart")
+        container.isHomeVisible = true
         container.apps.setUiVisible(true)
         container.previews.setUiVisible(true)
     }
@@ -73,6 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         TvDiagLog.lifecycle("onStop")
+        container.isHomeVisible = false
         container.apps.setUiVisible(false)
         container.previews.setUiVisible(false)
         super.onStop()

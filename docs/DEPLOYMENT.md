@@ -109,7 +109,14 @@ adb -s <TV_BOX_IP>:5555 logcat -c
 adb -s <TV_BOX_IP>:5555 logcat -v time -s TvLauncherDiag:I AndroidRuntime:E
 ```
 
-### Live Frame-Time Benchmark (`dumpsys gfxinfo`)
+### Live Frame-Time Benchmark (`dumpsys gfxinfo` & `tools/bench.py`)
+Run the automated A/B benchmark script (zero external Python dependencies):
+```bash
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --compile --series 3 --out bench-current.json
+python3 tools/bench.py --compare bench-base.json bench-current.json
+```
+
+Or manually via ADB:
 ```bash
 adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher reset
 # Navigate Home (dock + carousel) and Apps (horizontal + vertical) with the remote
