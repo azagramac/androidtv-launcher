@@ -61,8 +61,8 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 - During D-Pad animations, Compose renders **a single opaque `Image` blit** (`ContentScale.FillBounds`, `FilterQuality.Low`) with zero `Crossfade` offscreen FBOs (`saveLayer`) and zero per-frame gradient shaders.
 
 ### 2. Pre-Baked Dual-Color Card Glow (`AppRow.kt`)
-- Each focused `AppDockCard` pre-bakes its symmetric dual-color elliptical aura (`primaryColor` at `40%` + `secondaryColor` at `60%`, `rX = 40%` fading cleanly to `0x00000000` at the bitmap border) into a **`128×84` `ARGB_8888` → `HARDWARE`** texture cached in `cardGlowCache` (`LruCache(32)`, ~42 KB each).
-- `spreadX = 14.dp` (`spreadY = 20.dp`) keeps the glow strictly inside the `14.54.dp` gap between the `1.07×` focused card and its neighbors (`20.dp` spacing), preventing any Z-order tinting on adjacent white cards.
+- Each focused `AppDockCard` pre-bakes its symmetric dual-color elliptical aura (`primaryColor` at `42%` + `secondaryColor` at `58%`, `rX = 42%` fading cleanly to `0x00000000` at the bitmap border) into a **`128×84` `ARGB_8888` → `HARDWARE`** texture cached in `cardGlowCache` (`LruCache(32)`, ~42 KB each).
+- `spreadX = 16.dp` (`spreadY = 26.dp`) delivers a rich vertical halo within the `36.dp` top padding while fading smoothly to transparent before touching adjacent cards (`20.dp` spacing), preventing any Z-order tinting on neighboring white cards.
 - `drawWithCache` / `onDrawWithContent` draws the cached halo with a single bilinear `drawImage(..., alpha = g)` and a `2.5.dp` gradient `drawRoundRect` border, with **zero allocations and zero recompositions per frame**.
 - Focus scale (`spring(dampingRatio = 0.85f, stiffness = 520f)`) and scroll (`TvSmoothBringIntoViewSpec`) are calibrated for 60 Hz (`16.67 ms`).
 
@@ -74,17 +74,24 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 
 ### Verified Live Telemetry (Nokia Streaming Box 8010, `1920×1080 @ 60 Hz`)
 
-Measured via `adb shell dumpsys gfxinfo dev.azagra.tvlauncher framestats` across an identical 10-second Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with ART `speed-profile`:
+Measured via `tools/bench.py` (`dumpsys gfxinfo dev.azagra.tvlauncher framestats`) across an identical 10-second Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with ART `speed-profile`:
 
-| Metric | Build 15 (Live Shaders) | Build 19 (Pre-Baked Hardware, 2 series) | Improvement |
-|---|---:|---:|---|
-| **Frames rendered (10 s burst)** | 261 | **410.5** | **+57%** |
-| **Janky frames** | 87.36% | **9.39%** | **9.3× lower** |
-| **Missed Vsync** | 140 | **0.0** | **100% eliminated** |
-| **Slow bitmap uploads** | 1 | **0.0** | **0 uploads** |
-| **GPU P50 / P90 / P95 / P99** | > 50 ms | **8.0 / 12.0 / 13.5 / 14.5 ms** | **100% of GPU frames ≤ 16 ms** |
-| **Total P50 / P90 / P99** | 85 / 121 / 150 ms | **18.0 / 26.5 / 54.5 ms** | **4.7× faster median** |
-| **Cold start to focus** | ~300 ms | **301 ms** | `speed-profile` AOT |
+| Metric (`dev.azagra.tvlauncher`) | Build 13 | Build 14 | Build 15 *(1080p shaders)* | Build 18 *(pre-baked)* | Build 19 *(VPN + Trim)* | Build 20 *(14dp glow)* | **Build 22 *(final, 3 series)*** | Total Gain (B13 → B22) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **Frames rendered (10 s)** | — | 260 | 261 | 425 | 410.5 | 408 | **420** | **+61%** vs B15 |
+| **Janky frames** | 85.96% | 43.85% | 87.36% | 8.00% | 9.39% | 10.67% | **9.05%** | **9.5× lower** |
+| **Missed Vsync** | — | — | 140 | 0 | 0 | 0 | **0** | **100% eliminated** |
+| **Slow bitmap uploads** | — | 2 | 1 | 0 | 0 | 0 | **0** | **0 uploads** |
+| **Total P50 (median)** | 113 ms | 65 ms | 85 ms | 18 ms | 18.0 ms | 18.5 ms | **19 ms** | **5.9× faster** |
+| **Total P90** | 212 ms | 117 ms | 121 ms | 27 ms | 26.5 ms | 27.5 ms | **26 ms** | **8.2× faster** |
+| **Total P95** | 267 ms | 129 ms | 133 ms | 32 ms | 32.0 ms | 33.0 ms | **32 ms** | **8.3× faster** |
+| **Total P99** | 400 ms | 150 ms | 150 ms | 48 ms | 54.5 ms | 53.0 ms | **57 ms** | **7.0× faster** |
+| **GPU P50 (median)** | — | — | 50.7 ms | 8 ms | 8.0 ms | 8.5 ms | **8 ms** | **6.3× faster** |
+| **GPU P90 / P95** | — | — | > 50 ms | 12 / 13 ms | 12.0 / 13.5 ms | 12.5 / 13.0 ms | **12 / 13 ms** | **< 16.67 ms** |
+| **GPU P99** | — | — | > 50 ms | 15 ms | 14.5 ms | 15.0 ms | **14 ms** | **100% ≤ 16 ms** |
+| **Cold start to focus** | — | — | 299 ms | 297 ms | 301 ms | 312 ms | **329 ms** | `speed-profile` AOT |
+
+> **Note on Total P50 (`19 ms`) vs. GPU P50 (`8 ms`):** Synthetic ADB key injection (`adb shell input keyevent`) adds ~10 ms of input-event timestamp skew (`High input latency`), whereas actual GPU frame execution is **`8 ms` median / `14 ms` P99** with **`0` Missed Vsyncs**.
 
 ---
 
@@ -95,7 +102,7 @@ Measured via `adb shell dumpsys gfxinfo dev.azagra.tvlauncher framestats` across
   - Jellyfin HTTP (`Authorization: MediaBrowser Token="..."`): `connect = 1.5 s`, `read = 2.0 s`, `withTimeoutOrNull(2.5 s)` with `conn.disconnect()` on coroutine cancellation (`flatMapLatest`), plus a **`60 s` RAM negative-cache cooldown** if unreachable.
   - TMDB (`/3/discover/tv` + `/3/discover/movie` in parallel, `w780` backdrops): `connect = 1.8 s`, `read = 2.2 s`, `withTimeoutOrNull(2.6 s)`, plus a **`30 s` RAM negative-cache cooldown** on failure.
   - Android TV 14 `TvProvider` `SecurityException` is isolated in its own `runCatching` and sets `tvProviderDenied = true` once so it never aborts TMDB or spams `logcat`.
-- **0 ms RAM Fast-Path:** `TvPreviewRepository.peekCached()` resolves cached apps (including `emptyList()` for feedless apps like YouTube, TDT Spain, TV, Spotify, Play Store) synchronously in `0 ms`. Uncached apps immediately show `AmbientBrandOnly` while loading in the background so stale backdrops from the previous app never linger.
+- **0 ms RAM Fast-Path & Cold-Boot Network Recovery:** `TvPreviewRepository.peekCached()` resolves cached apps (including `emptyList()` for feedless apps like YouTube, TDT Spain, TV, Spotify, Play Store) synchronously in `0 ms`. On cold device reboot before Wi-Fi/Ethernet connects, `AmbientWallpaperLayer` never caches incomplete/failed bakes; once `NetworkStatusRepository` transitions from `Disconnected` → `Connected`, `TvLauncherViewModel` clears offline cooldowns (`onNetworkRestored()`), increments `imageRetryTick` to retry Coil thumbnails and backdrop baking automatically, and re-runs parallel prewarming with zero remote interaction.
 
 ---
 

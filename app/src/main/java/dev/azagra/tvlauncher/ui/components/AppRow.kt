@@ -130,19 +130,27 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): Image
 
     c.save()
     if (sArgb != pArgb) {
-        // Dos focos 100% simétricos (40% / 60%) cuyo radio (40%) se disuelve a 0x00000000 exactamente en el borde.
-        val rX = w * 0.40f
+        // Dos focos 100% simétricos (42% / 58%) con radio 42%:
+        // el pico luminoso se mantiene hasta el borde real de la tarjeta (~58% del radio)
+        // y cae suavemente de 0.52 -> 0.24 -> 0.06 -> 0.00 fuera de la tarjeta (sin manchar vecinas ni cortes).
+        val rX = w * 0.42f
         val scaleY = (h * 0.48f) / rX
         c.scale(1f, scaleY, cx, cy)
-        val leftX = w * 0.40f
-        val rightX = w * 0.60f
+        val leftX = w * 0.42f
+        val rightX = w * 0.58f
         val pPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
             shader = AndroidRadialGradient(
                 leftX,
                 cy,
                 rX,
-                intArrayOf(withA(pArgb, 0.46f), withA(pArgb, 0.24f), withA(pArgb, 0.06f), 0x00000000),
-                floatArrayOf(0f, 0.50f, 0.80f, 1f),
+                intArrayOf(
+                    withA(pArgb, 0.55f),
+                    withA(pArgb, 0.50f),
+                    withA(pArgb, 0.24f),
+                    withA(pArgb, 0.06f),
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.56f, 0.74f, 0.89f, 1f),
                 AndroidShader.TileMode.CLAMP,
             )
         }
@@ -151,15 +159,21 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): Image
                 rightX,
                 cy,
                 rX,
-                intArrayOf(withA(sArgb, 0.46f), withA(sArgb, 0.24f), withA(sArgb, 0.06f), 0x00000000),
-                floatArrayOf(0f, 0.50f, 0.80f, 1f),
+                intArrayOf(
+                    withA(sArgb, 0.55f),
+                    withA(sArgb, 0.50f),
+                    withA(sArgb, 0.24f),
+                    withA(sArgb, 0.06f),
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.56f, 0.74f, 0.89f, 1f),
                 AndroidShader.TileMode.CLAMP,
             )
         }
         c.drawCircle(leftX, cy, rX, pPaint)
         c.drawCircle(rightX, cy, rX, sPaint)
     } else {
-        // Color único centrado exactamente en (cx, cy) para simetría total izquierda/derecha.
+        // Color único centrado exactamente en (cx, cy) con el mismo perfil luminoso desde el borde.
         val rX = w * 0.48f
         val scaleY = (h * 0.48f) / rX
         c.scale(1f, scaleY, cx, cy)
@@ -168,8 +182,14 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color): Image
                 cx,
                 cy,
                 rX,
-                intArrayOf(withA(pArgb, 0.48f), withA(pArgb, 0.24f), withA(pArgb, 0.06f), 0x00000000),
-                floatArrayOf(0f, 0.50f, 0.80f, 1f),
+                intArrayOf(
+                    withA(pArgb, 0.58f),
+                    withA(pArgb, 0.52f),
+                    withA(pArgb, 0.24f),
+                    withA(pArgb, 0.06f),
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.56f, 0.74f, 0.89f, 1f),
                 AndroidShader.TileMode.CLAMP,
             )
         }
@@ -256,9 +276,10 @@ fun AppDockCard(
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawWithCache {
                     // Halo dual pre-horneado en textura HARDWARE: 1 solo blit bilineal por frame (0 shaders radiales en GPU).
-                    // spreadX = 14.dp queda contenido dentro del hueco de 14.54.dp entre la tarjeta escalada (1.07x) y sus vecinas.
-                    val spreadX = 14.dp.toPx().toInt()
-                    val spreadY = 20.dp.toPx().toInt()
+                    // spreadX = 16.dp mantiene el desvanecimiento final a alpha 0 antes de tocar tarjetas vecinas;
+                    // spreadY = 26.dp da un resplandor vertical más rico sin llegar al borde del padding (36.dp).
+                    val spreadX = 16.dp.toPx().toInt()
+                    val spreadY = 26.dp.toPx().toInt()
                     val glowBitmap = getOrBakeCardGlow(primaryColor, secondaryColor)
                     val glowOffset = IntOffset(-spreadX, -spreadY)
                     val glowSize = IntSize(size.width.toInt() + spreadX * 2, size.height.toInt() + spreadY * 2)
