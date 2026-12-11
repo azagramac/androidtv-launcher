@@ -1,6 +1,6 @@
-# ADB Deployment & Revert Guide (Android TV 14)
+# ADB Deployment, Profiling & Revert Guide (Android TV 14)
 
-Complete reference for installing **Android TV Launcher** via ADB, setting it as the default Home screen (replacing `com.google.android.tvlauncher`), granting TV preview permissions, optimizing ART compilation, and reverting back to the stock launcher at any time.
+Complete reference for installing **Android TV Launcher** via ADB, setting it as the default Home screen (replacing `com.google.android.tvlauncher`), configuring Jellyfin/TMDB, compiling ART `speed-profile`, benchmarking 60 FPS with `dumpsys gfxinfo`, and reverting to the stock launcher at any time.
 
 - **Package:** `dev.azagra.tvlauncher`
 - **Home Activity:** `dev.azagra.tvlauncher/.MainActivity`
@@ -26,50 +26,99 @@ adb devices
 Download the signed APK from [GitHub Releases](https://github.com/azagramac/androidtv-launcher/releases/latest) (or build locally) and install it:
 
 ```bash
-adb install -r androidtv-launcher-v1.0.0-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.0-release.apk
 ```
 
-*(If installing a local build: `adb install -r app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
+*(If installing a local build: `adb -s <TV_BOX_IP>:5555 install -r app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
 
 ## 4. Grant TV Channel Preview Permission
 
 ```bash
-adb shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
+adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
 ```
 
-*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and is granted automatically on install; `pm grant` only applies to runtime permissions like `READ_TV_LISTINGS`.)*
+*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and cannot be changed with `pm grant`.)*
 
 > [!NOTE]
-> Android only exposes other apps' `TvProvider` channels/programs to a third-party launcher if the firmware permits it. Depending on the device firmware (e.g., Nokia Streaming Box 8010), `READ_TV_LISTINGS` may be sufficient or `TvProvider` may remain restricted to system-signed apps. When unavailable, the launcher automatically falls back to the app's Leanback banner card with a direct **Open** button.
+> On Android TV 14 (such as the Nokia Streaming Box 8010), `TvProvider` queries (`watch_next_program` / `preview_program`) are restricted to system-signed launchers (`ACCESS_ALL_EPG_DATA`). **Android TV Launcher** handles this automatically by isolating `TvProvider` and using its modular **Jellyfin REST API** and **TMDB Streaming Catalog** providers, falling back cleanly to each app's soft full-screen brand wallpaper (`AmbientBrandOnly`) for apps without feeds.
 
 ## 5. Set as Default Launcher
 
 Verify the current Home activity (expected: `com.google.android.tvlauncher/.MainActivity`):
 
 ```bash
-adb shell cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME
+adb -s <TV_BOX_IP>:5555 shell cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME
 ```
 
 Set **Android TV Launcher** as the default Home activity and press Home:
 
 ```bash
-adb shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
-adb shell input keyevent KEYCODE_HOME
+adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
+adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-If pressing the **Home** button on the remote still opens the stock launcher, disable `com.google.android.tvlauncher` for user `0`:
+If pressing **Home** on the remote still opens the stock launcher, disable `com.google.android.tvlauncher` for user `0`:
 
 ```bash
-adb shell pm disable-user --user 0 com.google.android.tvlauncher
-adb shell input keyevent KEYCODE_HOME
+adb -s <TV_BOX_IP>:5555 shell pm disable-user --user 0 com.google.android.tvlauncher
+adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-## 6. (Optional) Pre-Compile ART Baseline Profile
+## 6. Pre-Compile ART Baseline Profile (`speed-profile`)
 
-Force immediate AOT compilation using the bundled Baseline Profile for fastest cold starts:
+Force immediate AOT compilation using the bundled `assets/dexopt/baseline.prof` for fastest cold starts (~297 ms) and 60 FPS scrolling:
 
 ```bash
-adb shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
+adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
+adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 5 'Dexopt state'"
+```
+
+Expected output: `arm: [status=speed-profile] [reason=cmdline] [primary-abi]`.
+
+## 7. Configure Jellyfin & TMDB via Backup JSON (Optional)
+
+You can push a backup file with your Jellyfin server URL/API key (and optional runtime TMDB key if not compiled into `BuildConfig.TMDB_API_KEY`) and import it from **Settings → Import configuration**:
+
+```json
+{
+  "app": "dev.azagra.tvlauncher",
+  "version": 1,
+  "iconStyle": "ROUNDED_22",
+  "showContentPreview": true,
+  "showNonTvApps": false,
+  "pinned": ["com.amazon.amazonvideo.livingroom", "com.disney.disneyplus", "com.tv.tdtspain", "org.jellyfin.androidtv"],
+  "jellyfinUrl": "http://<NAS_IP>:8096",
+  "jellyfinApiKey": "<JELLYFIN_API_KEY>",
+  "tmdbApiKey": "<OPTIONAL_TMDB_KEY_OR_BEARER>"
+}
+```
+
+Push to device:
+
+```bash
+adb -s <TV_BOX_IP>:5555 push tv_launcher_backup.json /sdcard/Android/data/dev.azagra.tvlauncher/files/Documents/tv_launcher_backup.json
+```
+
+---
+
+## 🔍 Diagnostics & 60 FPS Profiling
+
+### Structured Logcat (`TvLauncherDiag`)
+```bash
+adb -s <TV_BOX_IP>:5555 logcat -c
+adb -s <TV_BOX_IP>:5555 logcat -v time -s TvLauncherDiag:I AndroidRuntime:E
+```
+
+### Live Frame-Time Benchmark (`dumpsys gfxinfo`)
+```bash
+adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher reset
+# Navigate Home (dock + carousel) and Apps (horizontal + vertical) with the remote
+adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher framestats
+```
+
+### Live Screenshot Capture
+```bash
+adb -s <TV_BOX_IP>:5555 exec-out screencap -p > screenshot.png
 ```
 
 ---
@@ -79,21 +128,23 @@ adb shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
 Run these commands to restore the original Android TV launcher at any time:
 
 ```bash
-adb shell pm enable com.google.android.tvlauncher
-adb shell cmd package set-home-activity com.google.android.tvlauncher/.MainActivity
-adb shell input keyevent KEYCODE_HOME
+adb -s <TV_BOX_IP>:5555 shell pm enable com.google.android.tvlauncher
+adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity com.google.android.tvlauncher/.MainActivity
+adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
 To also uninstall **Android TV Launcher** (optional):
 
 ```bash
-adb uninstall dev.azagra.tvlauncher
+adb -s <TV_BOX_IP>:5555 uninstall dev.azagra.tvlauncher
 ```
 
 ---
 
 ## 🎮 Remote Control Reference
 
-- **Long-press `OK`** or **`Menu`** on any app card: Open · Pin/Unpin · Move Left/Right · App Info · Uninstall.
-- **`Back`** or **`Home`**: Returns to **Home** from Apps or Settings without closing the launcher.
-- **Settings Drawer**: Direct intents to System Settings, Display, Wi-Fi, and All Apps; icon container style, content preview toggle, non-TV apps toggle, and JSON backup/restore (`Android/data/dev.azagra.tvlauncher/files/Documents/tv_launcher_backup.json`).
+- **`OK` / `DPAD_CENTER`** on a dock app: Launches the app directly.
+- **`DPAD_UP`** from the dock: Moves focus into the contextual content carousel (or directly to the Top Bar if the app has no feed); **`DPAD_DOWN`** returns to the exact previously focused app in the dock.
+- **Long-press `OK`** or **`Menu`** on any app card: Move · Open · Pin/Unpin · App Info · Uninstall.
+- **Move Mode (`Left`/`Right`):** Reorders apps directly in the Home dock; press `OK` or `Back` to finish.
+- **`Back`** or **`Home`**: Returns to **Home** and resets dock focus to the first app without closing the launcher.

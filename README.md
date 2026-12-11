@@ -24,37 +24,53 @@
   </p>
 
   <p align="center">
-    A fast, ad-free, minimalist <b>Android TV 14+</b> home screen built with <b>Jetpack Compose</b>, <b>Material 3 Expressive</b>, and <b>Compose for TV</b>.<br>
-    Designed for fluid 4K@60 Hz living-room navigation with ambient app-driven colors, live content previews, and zero bloat.<br>
+    An immersive, ad-free, 60 FPS <b>Android TV 14+</b> home screen built with <b>Jetpack Compose</b>, <b>Material 3 Expressive</b>, and <b>Compose for TV</b>.<br>
+    Full-screen contextual wallpapers, Jellyfin &amp; streaming news carousels, color-reactive glowing dock, and NAND-friendly RAM caching.<br>
     Maintained by <a href="https://github.com/azagramac"><b>@azagramac</b></a>.
   </p>
 </div>
 
 ---
 
+## 🖼️ Screenshots (Live on Nokia Streaming Box 8010)
+
+| Prime Video (TMDB + Full-Screen Backdrop) | Jellyfin (Local Library + Diagonal Poster Collage) |
+| :---: | :---: |
+| ![Prime Video Home](docs/assets/build18-prime.png) | ![Jellyfin Home](docs/assets/build18-jellyfin.png) |
+
+| Disney+ (TMDB + Teal/Green Dual Halo) | TDT Spain (Soft Brand Ambient Fallback) |
+| :---: | :---: |
+| ![Disney+ Home](docs/assets/build18-disney.png) | ![TDT Spain Home](docs/assets/build18-tdt.png) |
+
+---
+
 ## ✨ Features
 
-### 🎨 Material 3 Expressive
-- **True OLED Dark Aesthetic:** Deep `#07080B` canvas with Material 3 tonal surface elevation—zero clutter, zero sponsored banners, and crisp readability from the couch.
-- **Dynamic Ambient Glow:** Automatically extracts the dominant color of the focused app (`Palette`) and smoothly animates a subtle radial ambient glow behind the home screen.
-- **Expressive Motion Physics:** Uses Material 3 `MotionScheme.expressive()` with bouncy spring navigation pills, smooth focus scaling, and a fluid slide-in Settings drawer.
-- **Customizable Icon Styles:** Switch between **Rounded**, **Squircle**, and **Classic** uniform app containers to keep every icon clean and balanced.
-- **Multi-Language Support:** Built-in localization for **8 languages** — English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, and Japanese.
+### 🎨 Immersive 3-Layer Material 3 Expressive Home
+- **Full-Screen Dynamic Ambient Wallpaper:**
+  - **Streaming Platforms (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime):** Displays a high-contrast 16:9 backdrop of the featured or focused title with dual readability scrims.
+  - **Jellyfin Local Media Server:** Renders a tilted diagonal poster collage (`-14°`) from your recently added movies & series.
+  - **Apps Without Feeds (YouTube, TDT Spain, TV, Google Play, Utilities):** Blends each app's official Leanback artwork softly in the upper-right area over deep `#0B0E11`—zero clutter, zero boxes, zero *"Open app"* button.
+- **Color-Reactive Glowing Dock & Unified App Grid:** Every app card features a crisp dual-color gradient border (e.g., Jellyfin violet → cyan, Disney+ teal → green, Prime Video blue) and a soft elliptical outer glow without square clipping or inner bleed.
+- **Customizable Icon Styles & Multi-Language:** Switch between **Rounded**, **Squircle**, and **Classic** containers. Localized in **8 languages** — English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, and Japanese.
 
-### 📺 Smart Home, Content Previews & D-Pad Ergonomics
-- **Live Content Previews ("Continue Watching" & Latest):** Displays real Watch Next and channel programs from the focused app via `TvContractCompat`, with playback progress bars and instant deep-linking—or gracefully falls back to the app's Leanback banner with a direct *Open* button.
-- **Clean Top Bar:** Minimalist navigation pills (**Home**, **Apps**, **Settings**) on the left; live **Ethernet / Wi-Fi signal strength** and **System Clock** on the right.
-- **Pinned Favorites & Full App Grid:** Pin, unpin, and reorder your favorite apps on the Home dock, browse every installed TV app in an adaptive grid, and optionally reveal sideloaded mobile (non-TV) apps.
-- **Quick Settings Drawer & Backup:** Direct shortcuts to real Android TV system settings (System, Display, Wi-Fi, All Apps), customization toggles, and one-click JSON backup/restore of your layout (`tv_launcher_backup.json`).
+### 📺 Contextual Content Carousels & tvOS-Smooth D-Pad Ergonomics
+- **Modular Content Providers (Built for Android TV 14):**
+  - **Jellyfin Integration:** Connects directly to your local Jellyfin server (with `MediaContentProvider` fallback) to show recently added movies/series with playback progress bars and direct deep-linking into `StartupActivity`.
+  - **TMDB Streaming Catalog (`es-ES` / `ES`):** Populates trending & new releases for Prime Video, Disney+, Netflix, Max, Apple TV+, and SkyShowtime even when Android TV 14 restricts `TvProvider` (`ACCESS_ALL_EPG_DATA`), launching direct media search/deep-links into each app.
+- **Total Per-App Isolation:** Parallel `SupervisorJob` prewarming, short `2.5 s` HTTP timeouts with immediate socket cancellation on D-Pad move, and RAM negative-cache cooldowns (`60 s` NAS / `30 s` TMDB) so an unreachable NAS never blocks or delays other apps.
+- **Smooth D-Pad Navigation & Move Mode:** `TvSmoothBringIntoViewSpec` for cushioned tvOS-style scrolling in **Home** and **Apps**, direct `DPAD_UP`/`DPAD_DOWN` between dock, carousel, and top bar, and in-place dock reordering (**Move Mode**).
+- **Compact Quick Settings Drawer & Backup:** Network-aware shortcuts (Ethernet/Wi-Fi), All Apps, System Settings, Developer Options (auto-detected), visual toggles, and atomic JSON backup/restore (`tv_launcher_backup.json`).
 
-### ⚡ Engineered for Smooth 4K@60 Hz TV Performance
-- **100% Event-Driven:** Zero background polling loops (`while(true)` / `delay()`). Apps, previews, clock, and network state update reactively via Android system callbacks and `ContentObserver`.
-- **Zero-Jank Animations on Modest TV GPUs:** Calibrated for Amlogic / Mali-G31 class streaming boxes (such as the Nokia Streaming Box 8010)—focus and ambient transitions run in `graphicsLayer`/`drawBehind` with zero per-frame recompositions, no heavy real-time blur, debounced focus updates, and `RGB_565` poster decoding for half the RAM footprint.
-- **R8 & ART Baseline Profile:** Ships minified and resource-shrunk with an embedded ART Baseline Profile (`androidx.profileinstaller`) for instant cold starts.
+### ⚡ Engineered for Real 60 FPS on Modest TV GPUs & NAND Longevity
+- **Pre-Baked Hardware Textures (Mali-G31 MP2 Tuned):**
+  - Full-screen wallpapers (`960×540` `RGB_565` → `Bitmap.Config.HARDWARE`) and dual-color card halos (`128×84` `HARDWARE`) are pre-baked off the main thread and cached in VRAM (`LruCache`), reducing GPU render time from `50.7 ms` to **`8 ms` median (`15 ms` P99)** with **`0` missed Vsyncs** on Nokia Streaming Box 8010.
+  - Isolated `StateFlow`s (`accentColor`, `previewState`) ensure D-Pad focus changes never recompose the root or dock.
+- **NAND Flash Protection:** Coil disk cache is disabled (`CachePolicy.DISABLED`, 25% RAM cache), feedless apps cache `emptyList()` in RAM, and JSON metadata caches only write to disk when content actually changes (24 h TMDB / 2 h Jellyfin TTL).
+- **R8 + ART `speed-profile` Baseline Profile:** Ships minified, resource-shrunk, and verified with `assets/dexopt/baseline.prof` for sub-300 ms cold starts.
 
-### 🔒 100% Offline, Ad-Free & Private
-- **No Ads, No Recommendations, No Telemetry:** Takes back your TV home screen from promoted content carousels and tracking SDKs.
-- **Zero Account Required:** Works completely offline out of the box—no cloud sync, no login, and no background data usage.
+### 🔒 Ad-Free & Private
+- **Zero Ads, Zero Sponsored Rows, Zero Trackers:** No Google account or telemetry required. External calls are strictly opt-in (your own local Jellyfin server and optional TMDB API key).
 
 ---
 
@@ -64,15 +80,15 @@
 |---|---|
 | **Android TV Version** | **Android TV 14+** (`minSdk = 34`, `targetSdk = 34`, `compileSdk = 37.1`) |
 | **CPU Architecture (ABI)** | **`arm64-v8a`** & **`armeabi-v7a`** |
-| **Target Hardware** | Android TV / Google TV boxes & TVs (tuned for 4K@60 Hz devices like Nokia Streaming Box 8010) |
+| **Target Hardware** | Android TV / Google TV boxes & TVs (verified at 60 Hz on Nokia Streaming Box 8010 / Amlogic S905X4-K / Mali-G31 MP2) |
 | **Input** | Standard TV D-Pad remote (`OK`, `Menu`, `Long-Press OK`, `Back`, `Home`) |
 
 ---
 
 ## 📥 Download & Installation
 
-- **GitHub Releases (Signed APK + SHA-256):** Download the latest signed APK from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest) and install it via ADB or your preferred file manager.
-- **Set as Default Launcher / Revert:** See the full step-by-step ADB guide (replacing and restoring `com.google.android.tvlauncher`, granting TV preview permissions, and ART profile compilation) in [**`docs/DEPLOYMENT.md`**](docs/DEPLOYMENT.md).
+- **GitHub Releases (Signed APK + SHA-256):** Download the latest signed APK from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest) and install via ADB or a file manager.
+- **Set as Default Launcher / Revert / `speed-profile`:** Follow the full ADB guide in [**`docs/DEPLOYMENT.md`**](docs/DEPLOYMENT.md).
 
 ---
 
@@ -80,20 +96,9 @@
 
 | Document | Contents |
 |---|---|
-| **[Architecture](docs/ARCHITECTURE.md)** | Layered architecture, manual DI (`TvLauncherContainer`), event-driven repositories, 4K@60 Hz Mali-G31 optimizations, locales, and backup schema |
-| **[ADB Deployment & Revert](docs/DEPLOYMENT.md)** | ADB installation, `TvProvider` permissions, replacing `com.google.android.tvlauncher`, ART `speed-profile` compilation, revert commands, and remote shortcuts |
-| **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1` setup, Gradle tasks, `keystore.properties`, and GitHub Actions release pipeline |
-
----
-
-## 🎯 Problem It Solves & What Sets It Apart
-
-Modern Android TV and Google TV home screens have increasingly turned into ad billboards:
-
-- **Stock launchers prioritize promoted content over your apps** — burying the apps you actually open every day under sponsored rows and heavy background carousels.
-- **Many third-party launchers look dated or stutter at 4K** — sacrificing Material 3 polish or running unoptimized animations and real-time blurs that drop frames on modest TV GPUs.
-
-**Android TV Launcher** puts your apps and content front and center in a clean, Material 3 Expressive interface engineered specifically for smooth 4K@60 Hz TV hardware—with zero ads, zero trackers, and instant responsiveness.
+| **[Architecture & Performance](docs/ARCHITECTURE.md)** | 3-layer UI, manual DI (`TvLauncherContainer`), isolated Jellyfin/TMDB providers, pre-baked GPU pipeline, NAND preservation, live `gfxinfo` benchmarks, and backup schema |
+| **[ADB Deployment, Profiling & Revert](docs/DEPLOYMENT.md)** | ADB install, replacing/reverting `com.google.android.tvlauncher`, Jellyfin/TMDB config, ART `speed-profile`, `TvLauncherDiag` logcat, and `gfxinfo` benchmarking |
+| **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1`, `TMDB_API_KEY` & signing setup, Baseline Profile verification, and GitHub Actions release pipeline |
 
 ---
 
