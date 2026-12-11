@@ -1,11 +1,16 @@
 package dev.azagra.tvlauncher
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
 import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
@@ -170,18 +175,20 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     supervisorScope {
                         if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
                             launch {
-                                previews.load(
+                                val items = previews.load(
                                     packageName = "org.jellyfin.androidtv",
                                     jellyfinUrl = s.jellyfinUrl,
                                     jellyfinApiKey = s.jellyfinApiKey,
                                     jellyfinUserId = s.jellyfinUserId,
                                 )
+                                prewarmCardThumbnails(items)
                             }
                         }
                         if (tmdbKey.isNotBlank()) {
                             for (pkg in tmdbTargets) {
                                 launch {
-                                    previews.load(pkg, tmdbApiKey = tmdbKey)
+                                    val items = previews.load(pkg, tmdbApiKey = tmdbKey)
+                                    prewarmCardThumbnails(items)
                                 }
                             }
                         }
@@ -189,13 +196,12 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 }
         }
 
-        // Fondo ambiental + carrusel contextual:
-        // - flatMapLatest cancela al instante cualquier petición HTTP en curso al cambiar de app.
-        // - Si está en RAM (peekCached), responde en 0 ms; si no, muestra AmbientBrandOnly al instante
-        //   y carga en segundo plano con timeout corto para nunca mostrar el fondo de la app anterior.
+        // Carga asíncrona SOLO cuando la app enfocada aún NO está en caché RAM (miss en frío)
+        // o cuando llega una invalidación (cambio de ajustes / reconexión de red).
+        // Los aciertos de RAM se resuelven de forma síncrona en 0 ms dentro de onAppFocused().
         viewModelScope.launch {
             combine(
-                focusedPackage.debounce(WALLPAPER_DEBOUNCE_MS).distinctUntilChanged(),
+                focusedPackage.debounce(COLD_FETCH_DEBOUNCE_MS).distinctUntilChanged(),
                 settingsStore.settings,
                 previews.invalidations.onStart { emit(Unit) },
             ) { pkg, settings, _ -> pkg to settings }
@@ -214,7 +220,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                             return@flow
                         }
 
-                        // Camino rápido O(1) en RAM: cero esperas I/O entre Prime Video, Disney+, Netflix y Jellyfin.
+                        // Si ya está en RAM (p. ej. tras invalidación o arranque), emitir al instante.
                         val cached = previews.peekCached(
                             packageName = pkg,
                             jellyfinUrl = settings.jellyfinUrl,
@@ -222,11 +228,11 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                             tmdbApiKey = tmdbKey,
                         )
                         if (cached != null) {
-                            emit(buildPreviewState(pkg, label, app, cached))
+                            emit(buildPreviewStateSync(pkg, label, app, cached))
                             return@flow
                         }
 
-                        // Mientras llega red/NAS, mostrar inmediatamente el fondo de marca de esta app (nunca el anterior).
+                        // Mientras llega red/NAS, mostrar inmediatamente el fondo de marca de esta app.
                         emit(ambientFallback(pkg, label, app))
 
                         val items = previews.load(
@@ -237,12 +243,15 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                             tmdbApiKey = tmdbKey,
                         )
                         if (items.isNotEmpty()) {
-                            emit(buildPreviewState(pkg, label, app, items))
+                            prewarmCardThumbnails(items)
+                            emit(buildPreviewStateSync(pkg, label, app, items))
                         }
                     }
                 }
                 .collect { p ->
-                    _previewState.update { it.copy(preview = p, focusedBackdrop = null) }
+                    if (_previewState.value.preview != p) {
+                        _previewState.update { it.copy(preview = p, focusedBackdrop = null) }
+                    }
                 }
         }
     }
@@ -256,7 +265,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    private suspend fun buildPreviewState(
+    private fun buildPreviewStateSync(
         pkg: String,
         label: String,
         app: TvAppInfo?,
@@ -271,7 +280,29 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             usePosterCollageWallpaper = previews.isJellyfinPackage(pkg),
         )
     } else {
-        ambientFallback(pkg, label, app)
+        AppHomePreviewState.AmbientBrandOnly(
+            packageName = pkg,
+            appLabel = label,
+            fallbackBanner = app?.banner,
+        )
+    }
+
+    /** Precarga proactiva en MemoryCache de Coil (RAM) de las 5 primeras carátulas visibles del carrusel. */
+    private fun prewarmCardThumbnails(items: List<PreviewMediaItem>) {
+        if (items.isEmpty()) return
+        val appCtx = getApplication<Application>()
+        val loader = SingletonImageLoader.get(appCtx)
+        items.take(5).forEach { item ->
+            if (item.backdropUrl.isNotBlank()) {
+                val req = ImageRequest.Builder(appCtx)
+                    .data(item.backdropUrl)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .allowHardware(true)
+                    .size(480, 270)
+                    .build()
+                loader.enqueue(req)
+            }
+        }
     }
 
     // --- Navegación / foco ---
@@ -292,16 +323,43 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         local.update { it.copy(tab = NavTab.HOME, movingPackage = null, homeTick = it.homeTick + 1) }
     }
 
-    /** Reacción instantánea (0 ms) del color acento sin recomponer TvLauncherRoot ni AppDock. */
+    /**
+     * Reacción síncrona en el mismo frame (0 ms):
+     * actualiza el color acento y, si el contenido de la app ya está en RAM (LruCache),
+     * emite RichContent / AmbientBrandOnly al instante sin debounce ni salto de corrutina.
+     */
     fun onAppFocused(app: TvAppInfo) {
-        if (focusedPackage.value != app.packageName) {
+        val changed = focusedPackage.value != app.packageName
+        if (changed) {
             TvDiagLog.focus("appFocused", "pkg=${app.packageName} label=${app.label}")
         }
         focusedPackage.value = app.packageName
         if (_accentColor.value != app.accentColor) {
             _accentColor.value = app.accentColor
         }
-        if (_previewState.value.focusedBackdrop != null) {
+        val settings = state.value.settings
+        if (!settings.showContentPreview) {
+            val next = AppHomePreviewState.AmbientBrandOnly(app.packageName, app.label, app.banner)
+            if (_previewState.value.preview != next || _previewState.value.focusedBackdrop != null) {
+                _previewState.update { it.copy(preview = next, focusedBackdrop = null) }
+            }
+            return
+        }
+        val cached = previews.peekCached(
+            packageName = app.packageName,
+            jellyfinUrl = settings.jellyfinUrl,
+            jellyfinUserId = settings.jellyfinUserId,
+            tmdbApiKey = effectiveTmdbKey(settings),
+        )
+        if (cached != null) {
+            val next = buildPreviewStateSync(app.packageName, app.label, app, cached)
+            if (_previewState.value.preview != next || _previewState.value.focusedBackdrop != null) {
+                _previewState.update { it.copy(preview = next, focusedBackdrop = null) }
+                if (changed) {
+                    TvDiagLog.focus("previewSyncHit", "pkg=${app.packageName} items=${cached.size}")
+                }
+            }
+        } else if (_previewState.value.focusedBackdrop != null) {
             _previewState.update { it.copy(focusedBackdrop = null) }
         }
     }
@@ -437,6 +495,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         s.tmdbApiKey.ifBlank { BuildConfig.TMDB_API_KEY }
 
     private companion object {
-        const val WALLPAPER_DEBOUNCE_MS = 100L
+        const val COLD_FETCH_DEBOUNCE_MS = 80L
     }
 }

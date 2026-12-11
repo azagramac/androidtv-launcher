@@ -72,13 +72,13 @@
 
 Measured across an identical Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with [`tools/bench.py`](tools/bench.py) (`dumpsys gfxinfo framestats`):
 
-| Metric | Initial Baseline (Build 13) | Pre-Baked GPU (Build 22 · 3-series median) | Improvement |
+| Metric | Initial Baseline (Build 13) | Pre-Baked GPU (Build 25 · 3-series median) | Improvement |
 | --- | :---: | :---: | :---: |
-| **Janky frames** | 85.96% | **9.05%** | **9.5× lower** |
+| **Janky frames** | 85.96% | **9.18%** | **9.4× lower** |
 | **Missed Vsync** | — | **0** | **100% eliminated** |
 | **Slow bitmap uploads** | — | **0** | **0 uploads** |
-| **Total P50 / P90 / P99** | 113 / 212 / 400 ms | **19 / 26 / 57 ms** | **5.9× – 8.2× faster** |
-| **GPU P50 / P90 / P95 / P99** | > 50 ms *(Build 15)* | **8 / 12 / 13 / 14 ms** | **100% ≤ 16.67 ms (60 FPS)** |
+| **Total P50 / P90 / P99** | 113 / 212 / 400 ms | **19 / 29 / 61 ms** | **5.9× – 7.3× faster** |
+| **GPU P50 / P90 / P95 / P99** | > 50 ms *(Build 15)* | **8 / 12 / 14 / 16 ms** | **100% ≤ 16.67 ms (60 FPS)** |
 
 ---
 

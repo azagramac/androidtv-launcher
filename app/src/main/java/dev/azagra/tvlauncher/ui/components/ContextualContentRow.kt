@@ -1,8 +1,11 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -90,8 +95,25 @@ fun ContextualContentRow(
         return
     }
 
+    // Estado de scroll horizontal independiente por app (vuelve a la posición exacta sin saltos).
+    val listStates = remember { HashMap<String, LazyListState>() }
+    val listState = remember(rich.packageName) { listStates.getOrPut(rich.packageName) { LazyListState() } }
+
+    // Transición suave en graphicsLayer (cero FBOs dobles, cero recomposiciones por frame).
+    val enterProgress = remember { Animatable(1f) }
+    LaunchedEffect(rich.packageName) {
+        enterProgress.snapTo(0f)
+        enterProgress.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+    }
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val p = enterProgress.value
+                alpha = 0.72f + 0.28f * p
+                translationY = (1f - p) * 10.dp.toPx()
+            },
         verticalArrangement = Arrangement.Bottom,
     ) {
         Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
@@ -119,6 +141,7 @@ fun ContextualContentRow(
 
         CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
             LazyRow(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {

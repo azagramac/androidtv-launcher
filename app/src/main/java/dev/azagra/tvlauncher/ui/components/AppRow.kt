@@ -7,7 +7,6 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -192,18 +191,14 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
 
 /**
  * Desplazamiento amortiguado continuo estilo tvOS calibrado a 60 Hz (16.67 ms):
- *  - `scrollAnimationSpec` con resorte suave preserva la velocidad al encadenar pulsaciones rápidas
- *    izquierda/derecha sin frenar en seco entre icono e icono.
+ * ventana de foco centrada (22%..78%) para que el resorte nativo de Compose deslice el dock
+ * de forma continua al encadenar pulsaciones izquierda/derecha sin golpes en los bordes.
  */
 @OptIn(ExperimentalFoundationApi::class)
 internal object TvSmoothBringIntoViewSpec : BringIntoViewSpec {
-    @Deprecated("Overrides parent BringIntoViewSpec.scrollAnimationSpec")
-    override val scrollAnimationSpec: AnimationSpec<Float> =
-        spring(dampingRatio = 0.92f, stiffness = 260f)
-
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val leadingTarget = containerSize * 0.16f
-        val trailingLimit = containerSize * 0.84f
+        val leadingTarget = containerSize * 0.22f
+        val trailingLimit = containerSize * 0.78f
         return when {
             offset < leadingTarget -> offset - leadingTarget
             offset + size > trailingLimit -> (offset + size) - trailingLimit
