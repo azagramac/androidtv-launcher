@@ -62,6 +62,9 @@ object TvBackupManager {
             val f = file(context.applicationContext)
             f.parentFile?.mkdirs()
             val payload = encode(s)
+            if (f.exists() && runCatching { f.readText() }.getOrNull() == payload) {
+                return@runCatching f.absolutePath
+            }
             // Si el archivo previo fue subido por ADB (propiedad de shell, 0644), borrarlo primero evita EACCES.
             val tmp = File(f.parentFile, "$FILE_NAME.tmp")
             tmp.writeText(payload)

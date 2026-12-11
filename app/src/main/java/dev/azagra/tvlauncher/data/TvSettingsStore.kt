@@ -43,9 +43,15 @@ class TvSettingsStore(context: Context) {
         )
     }
 
-    suspend fun setIconStyle(style: IconContainerStyle) = store.edit { it[Keys.style] = style.name }
-    suspend fun setShowContentPreview(v: Boolean) = store.edit { it[Keys.preview] = v }
-    suspend fun setShowNonTvApps(v: Boolean) = store.edit { it[Keys.nonTv] = v }
+    suspend fun setIconStyle(style: IconContainerStyle) = store.edit {
+        if (it[Keys.style] != style.name) it[Keys.style] = style.name
+    }
+    suspend fun setShowContentPreview(v: Boolean) = store.edit {
+        if (it[Keys.preview] != v) it[Keys.preview] = v
+    }
+    suspend fun setShowNonTvApps(v: Boolean) = store.edit {
+        if (it[Keys.nonTv] != v) it[Keys.nonTv] = v
+    }
 
     suspend fun togglePin(pkg: String) = store.edit { p ->
         val cur = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList()

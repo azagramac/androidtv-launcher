@@ -100,8 +100,8 @@ private val CardBaseDark = Color(0xFF0B0E11)
 @OptIn(ExperimentalFoundationApi::class)
 internal object TvSmoothBringIntoViewSpec : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val leadingTarget = containerSize * 0.14f
-        val trailingLimit = containerSize * 0.86f
+        val leadingTarget = containerSize * 0.16f
+        val trailingLimit = containerSize * 0.84f
         return when {
             offset < leadingTarget -> offset - leadingTarget
             offset + size > trailingLimit -> (offset + size) - trailingLimit
@@ -138,12 +138,12 @@ fun AppDockCard(
 
     val scale = animateFloatAsState(
         targetValue = if (isMoving) 1.10f else if (isFocused) 1.07f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
         label = "dockCardScale",
     )
     val glowStrength = animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(140),
         label = "dockCardGlow",
     )
 
@@ -351,7 +351,7 @@ fun AppDock(
     style: IconContainerStyle,
     colorCache: Map<String, Pair<Color, Color>>,
     firstItemFocus: FocusRequester,
-    upFocus: FocusRequester?,
+    resolveUpFocus: () -> FocusRequester,
     homeTick: Int,
     movingPackage: String?,
     onAccentColor: Color,
@@ -423,7 +423,7 @@ fun AppDock(
                 val baseMod = Modifier
                     .focusRequester(itemRequester)
                     .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
-                    .then(if (upFocus != null && !isMoving) Modifier.focusProperties { up = upFocus } else Modifier)
+                    .then(if (!isMoving) Modifier.focusProperties { up = resolveUpFocus() } else Modifier)
                     .onPreviewKeyEvent { e ->
                         if (isMoving) {
                             when {

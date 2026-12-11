@@ -53,6 +53,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
 
     @Volatile private var showNonTv = false
     @Volatile private var receiver: BroadcastReceiver? = null
+    @Volatile private var loadedOnce = false
     private val refreshRequests = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -61,7 +62,10 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     init {
         // Ráfagas de eventos de paquetes (instalaciones masivas) se agrupan en una sola recarga.
         scope.launch(Dispatchers.IO) {
-            refreshRequests.debounce(250).collect { _apps.value = load() }
+            refreshRequests.debounce(250).collect {
+                _apps.value = load()
+                loadedOnce = true
+            }
         }
     }
 
@@ -72,11 +76,15 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    /** Registra/desregistra el receiver con la visibilidad de la UI. */
+    /**
+     * Registra/desregistra el receiver con la visibilidad de la UI.
+     * Patrón forkyhome-launcher: evita recargar PackageManager en cada onStart si ya se cargó
+     * y no hubo cambios de paquetes, dejando el retorno a Inicio libre a 60 Hz.
+     */
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (receiver == null) register()
-            refreshRequests.tryEmit(Unit)
+            if (!loadedOnce) refreshRequests.tryEmit(Unit)
         } else {
             receiver?.let { runCatching { appContext.unregisterReceiver(it) } }
             receiver = null

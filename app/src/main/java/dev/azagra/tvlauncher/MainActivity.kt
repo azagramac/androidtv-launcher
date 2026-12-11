@@ -2,6 +2,7 @@ package dev.azagra.tvlauncher
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -34,6 +35,11 @@ class MainActivity : ComponentActivity() {
 
     private fun configureRefreshRate() {
         runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                if (!window.frameRateBoostOnTouchEnabled) {
+                    window.frameRateBoostOnTouchEnabled = true
+                }
+            }
             val d = display ?: return
             val cur = d.mode
             val best = d.supportedModes

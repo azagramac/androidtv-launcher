@@ -4,11 +4,10 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
-import okio.Path.Companion.toOkioPath
 import dev.azagra.tvlauncher.data.NetworkStatusRepository
 import dev.azagra.tvlauncher.data.SystemClockRepository
 import dev.azagra.tvlauncher.data.TvAppRepository
@@ -40,15 +39,11 @@ class TvLauncherApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            // Máx. 15 % de la RAM disponible del proceso.
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_cache").toOkioPath())
-                    .maxSizeBytes(50L * 1024 * 1024)
-                    .build()
-            }
+            // Caché RAM generosa (25% del heap en los 4 GB del Nokia 8010) y CERO escrituras en disco NAND.
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .diskCache { null }
+            .diskCachePolicy(CachePolicy.DISABLED)
             .allowHardware(true)
-            .crossfade(150)
+            .crossfade(false)
             .build()
 }

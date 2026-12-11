@@ -64,7 +64,7 @@ fun TopBar(
     clock: ClockState,
     accent: DynamicAccentTokens,
     activeTabFocus: FocusRequester,
-    downFocus: FocusRequester,
+    resolveDownFocus: () -> FocusRequester,
     onTab: (NavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -82,7 +82,7 @@ fun TopBar(
                 accent = accent,
                 modifier = Modifier
                     .then(if (tab == NavTab.HOME) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = downFocus },
+                    .focusProperties { down = resolveDownFocus() },
             ) { onTab(NavTab.HOME) }
             NavPill(
                 icon = Icons.Rounded.Apps,
@@ -91,7 +91,7 @@ fun TopBar(
                 accent = accent,
                 modifier = Modifier
                     .then(if (tab == NavTab.APPS) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = downFocus },
+                    .focusProperties { down = resolveDownFocus() },
             ) { onTab(NavTab.APPS) }
             NavPill(
                 icon = Icons.Rounded.Settings,
@@ -100,7 +100,7 @@ fun TopBar(
                 accent = accent,
                 modifier = Modifier
                     .then(if (tab == NavTab.SETTINGS) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = downFocus },
+                    .focusProperties { down = resolveDownFocus() },
             ) { onTab(NavTab.SETTINGS) }
         }
         Spacer(Modifier.weight(1f))

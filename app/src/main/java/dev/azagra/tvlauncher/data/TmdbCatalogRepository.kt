@@ -2,15 +2,22 @@ package dev.azagra.tvlauncher.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import dev.azagra.tvlauncher.TvDiagLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 data class TmdbProviderSpec(
     val providerId: String,
@@ -20,17 +27,29 @@ data class TmdbProviderSpec(
 
 /**
  * Proveedor desacoplado de novedades de plataformas de streaming vía TMDB API (watch_region=ES, es-ES).
- * Mantiene caché en memoria + caché persistente en disco (`cacheDir/tmdb_provider_<id>_cache.json`) con TTL de 6 h
- * para navegación instantánea (0 ms) sin repetir peticiones al recorrer el dock.
+ * - Caché RAM prioritaria (0 ms al recorrer el dock).
+ * - Peticiones TV + Movie en paralelo con timeout estricto (2.5 s) y cancelación real del socket.
+ * - Cooldown negativo en RAM si falla la red (30 s) para no bloquear el D-Pad.
+ * - Persistencia en disco SOLO si cambian los datos y con TTL amplio (24 h) para proteger la NAND.
  */
 class TmdbCatalogRepository(context: Context) {
 
     private val cacheDir: File = context.applicationContext.cacheDir
     private val memoryCache = LruCache<String, List<PreviewMediaItem>>(16)
+    private val lastPersistedPayload = ConcurrentHashMap<String, String>()
+    private val negativeCooldownUntil = ConcurrentHashMap<String, Long>()
 
     fun providerFor(packageName: String): TmdbProviderSpec? = PROVIDERS[packageName]
 
     fun supportedPackages(): Set<String> = PROVIDERS.keys
+
+    /** Lectura síncrona O(1) en RAM: 0 ms de bloqueo y 0 I/O al cambiar de app en el dock. */
+    fun peekMemory(packageName: String, apiKey: String): List<PreviewMediaItem>? {
+        val spec = PROVIDERS[packageName] ?: return null
+        val key = apiKey.trim()
+        if (key.isBlank()) return null
+        return memoryCache.get("${spec.providerId}|${key.hashCode()}")
+    }
 
     suspend fun load(packageName: String, apiKey: String): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
         val spec = PROVIDERS[packageName] ?: return@withContext emptyList()
@@ -46,31 +65,44 @@ class TmdbCatalogRepository(context: Context) {
             return@withContext fromDisk
         }
 
-        val tvItems = fetchDiscover(packageName, spec.providerId, key, isTv = true)
-        val movieItems = fetchDiscover(packageName, spec.providerId, key, isTv = false)
+        val now = SystemClock.elapsedRealtime()
+        val cooldown = negativeCooldownUntil[spec.providerId] ?: 0L
+        if (now < cooldown) return@withContext emptyList()
 
-        // Intercala series y películas deduplicando por título (máx. 12 elementos).
-        val seenTitles = HashSet<String>()
-        val merged = ArrayList<PreviewMediaItem>(MAX_ITEMS)
-        val maxLen = maxOf(tvItems.size, movieItems.size)
-        for (i in 0 until maxLen) {
-            if (i < tvItems.size && merged.size < MAX_ITEMS && seenTitles.add(tvItems[i].title.lowercase())) {
-                merged += tvItems[i]
+        val merged = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            coroutineScope {
+                val tvDeferred = async { fetchDiscover(packageName, spec.providerId, key, isTv = true) }
+                val movieDeferred = async { fetchDiscover(packageName, spec.providerId, key, isTv = false) }
+                val tvItems = tvDeferred.await()
+                val movieItems = movieDeferred.await()
+
+                val seenTitles = HashSet<String>()
+                val out = ArrayList<PreviewMediaItem>(MAX_ITEMS)
+                val maxLen = maxOf(tvItems.size, movieItems.size)
+                for (i in 0 until maxLen) {
+                    if (i < tvItems.size && out.size < MAX_ITEMS && seenTitles.add(tvItems[i].title.lowercase())) {
+                        out += tvItems[i]
+                    }
+                    if (i < movieItems.size && out.size < MAX_ITEMS && seenTitles.add(movieItems[i].title.lowercase())) {
+                        out += movieItems[i]
+                    }
+                }
+                out
             }
-            if (i < movieItems.size && merged.size < MAX_ITEMS && seenTitles.add(movieItems[i].title.lowercase())) {
-                merged += movieItems[i]
-            }
-        }
+        }.orEmpty()
 
         TvDiagLog.action("tmdbLoad", "pkg=$packageName provider=${spec.providerId} count=${merged.size}")
         if (merged.isNotEmpty()) {
+            negativeCooldownUntil.remove(spec.providerId)
             memoryCache.put(memKey, merged)
-            writeDiskCache(spec.providerId, merged)
+            writeDiskCacheIfChanged(spec.providerId, merged)
+        } else {
+            negativeCooldownUntil[spec.providerId] = SystemClock.elapsedRealtime() + NEGATIVE_COOLDOWN_MS
         }
         merged
     }
 
-    private fun fetchDiscover(
+    private suspend fun fetchDiscover(
         packageName: String,
         providerId: String,
         apiKey: String,
@@ -83,7 +115,7 @@ class TmdbCatalogRepository(context: Context) {
             "?watch_region=$WATCH_REGION&with_watch_providers=$providerId" +
             "&sort_by=popularity.desc&language=$LANGUAGE&page=1$authParam"
 
-        val body = httpGet(url, if (isBearer) apiKey else null) ?: return emptyList()
+        val body = httpGetCancellable(url, if (isBearer) apiKey else null) ?: return emptyList()
         val results = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull() ?: return emptyList()
         val out = ArrayList<PreviewMediaItem>(6)
         for (i in 0 until results.length()) {
@@ -104,7 +136,7 @@ class TmdbCatalogRepository(context: Context) {
                 packageName = packageName,
                 title = title,
                 subtitle = subtitle,
-                backdropUrl = "https://image.tmdb.org/t/p/w1280$backdropPath",
+                backdropUrl = "https://image.tmdb.org/t/p/w780$backdropPath",
                 posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" },
                 deepLinkUri = Uri.Builder()
                     .scheme(TMDB_SEARCH_SCHEME)
@@ -117,29 +149,46 @@ class TmdbCatalogRepository(context: Context) {
         return out
     }
 
-    private fun httpGet(urlStr: String, bearerToken: String?): String? = runCatching {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 4_000
-            readTimeout = 5_000
-            requestMethod = "GET"
-            setRequestProperty("Accept", "application/json")
-            if (bearerToken != null) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
+    private suspend fun httpGetCancellable(urlStr: String, bearerToken: String?): String? =
+        suspendCancellableCoroutine { cont ->
+            val conn = runCatching {
+                (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    if (bearerToken != null) {
+                        setRequestProperty("Authorization", "Bearer $bearerToken")
+                    }
+                }
+            }.getOrNull()
+
+            if (conn == null) {
+                if (cont.isActive) cont.resume(null)
+                return@suspendCancellableCoroutine
             }
+
+            cont.invokeOnCancellation { runCatching { conn.disconnect() } }
+
+            val body = runCatching {
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        TvDiagLog.action("tmdbHttp", "code=${conn.responseCode}")
+                        null
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.onFailure { err ->
+                if (cont.isActive) {
+                    TvDiagLog.action("tmdbError", "${err.javaClass.simpleName}:${err.message}")
+                }
+            }.getOrNull()
+
+            if (cont.isActive) cont.resume(body)
         }
-        try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                TvDiagLog.action("tmdbHttp", "code=${conn.responseCode}")
-                null
-            }
-        } finally {
-            conn.disconnect()
-        }
-    }.onFailure { err ->
-        TvDiagLog.action("tmdbError", "${err.javaClass.simpleName}:${err.message}")
-    }.getOrNull()
 
     private fun cacheFile(providerId: String): File = File(cacheDir, "tmdb_provider_${providerId}_cache.json")
 
@@ -150,6 +199,7 @@ class TmdbCatalogRepository(context: Context) {
         val ts = root.optLong("ts", 0L)
         if (System.currentTimeMillis() - ts > CACHE_TTL_MS) return null
         val arr = root.optJSONArray("items") ?: return null
+        lastPersistedPayload[providerId] = arr.toString()
         val out = ArrayList<PreviewMediaItem>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -172,7 +222,8 @@ class TmdbCatalogRepository(context: Context) {
         out.takeIf { it.isNotEmpty() }
     }.getOrNull()
 
-    private fun writeDiskCache(providerId: String, items: List<PreviewMediaItem>) {
+    /** Escribe en NAND únicamente si el catálogo ha cambiado respecto al archivo persistido. */
+    private fun writeDiskCacheIfChanged(providerId: String, items: List<PreviewMediaItem>) {
         runCatching {
             val arr = JSONArray()
             for (item in items) {
@@ -185,10 +236,13 @@ class TmdbCatalogRepository(context: Context) {
                         .put("poster", item.posterUrl.orEmpty()),
                 )
             }
+            val serializedItems = arr.toString()
+            if (lastPersistedPayload[providerId] == serializedItems) return
             val root = JSONObject()
                 .put("ts", System.currentTimeMillis())
                 .put("items", arr)
             cacheFile(providerId).writeText(root.toString())
+            lastPersistedPayload[providerId] = serializedItems
         }
     }
 
@@ -205,7 +259,11 @@ class TmdbCatalogRepository(context: Context) {
         private const val WATCH_REGION = "ES"
         private const val LANGUAGE = "es-ES"
         private const val MAX_ITEMS = 12
-        private const val CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas
+        private const val CONNECT_TIMEOUT_MS = 1_800
+        private const val READ_TIMEOUT_MS = 2_200
+        private const val REQUEST_TIMEOUT_MS = 2_600L
+        private const val NEGATIVE_COOLDOWN_MS = 30_000L
+        private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 24 h (protección NAND)
 
         private val PROVIDERS = mapOf(
             "com.amazon.amazonvideo.livingroom" to TmdbProviderSpec(

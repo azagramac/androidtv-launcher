@@ -1,15 +1,8 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -50,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -58,23 +52,26 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.bitmapConfig
+import dev.azagra.tvlauncher.PreviewUiState
 import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
+import kotlinx.coroutines.flow.StateFlow
 
 // 4 tarjetas visibles + asomo de la 5ª en canvas Android TV de 960 dp de ancho (4*198 + 3*16 + 48 = 888 dp).
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
 
 /**
- * Capa 2: Encabezado dinámico animado + carrusel horizontal 16:9 de novedades por aplicación.
- * Sin botón "Abrir aplicación": si la app es AmbientBrandOnly, deja respirar el fondo ambiental.
+ * Capa 2: Encabezado dinámico + carrusel horizontal 16:9 de novedades por aplicación.
+ * Colecciona su propio StateFlow para no recomponer TvLauncherRoot ni AppDock al mover el D-Pad.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContextualContentRow(
-    state: AppHomePreviewState?,
-    accentColor: Color,
+    previewStateFlow: StateFlow<PreviewUiState>,
+    accentColorFlow: StateFlow<Int>,
     carouselFocus: FocusRequester,
     upFocus: FocusRequester,
     downFocus: FocusRequester,
@@ -82,7 +79,11 @@ fun ContextualContentRow(
     onItemClick: (PreviewMediaItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val rich = state as? AppHomePreviewState.RichContent
+    val previewState by previewStateFlow.collectAsStateWithLifecycle()
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val accentColor = remember(accentInt) { dynamicAccentTokens(Color(accentInt)).buttonContainer }
+
+    val rich = previewState.preview as? AppHomePreviewState.RichContent
     if (rich == null || rich.items.isEmpty()) {
         Spacer(modifier = modifier.fillMaxWidth())
         return
@@ -92,41 +93,29 @@ fun ContextualContentRow(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.Bottom,
     ) {
-        // Encabezado dinámico animado (slide vertical 8dp + fade 300ms).
-        AnimatedContent(
-            targetState = rich.packageName to (rich.sectionTitle to rich.sectionSubtitle),
-            transitionSpec = {
-                (slideInVertically(tween(300)) { 8 } + fadeIn(tween(300))) togetherWith
-                    (slideOutVertically(tween(200)) { -8 } + fadeOut(tween(200)))
-            },
-            contentKey = { it.first },
-            label = "sectionHeaderTransition",
-        ) { (_, texts) ->
-            Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
+        Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
+            Text(
+                text = rich.sectionTitle,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (rich.sectionSubtitle.isNotBlank()) {
                 Text(
-                    text = texts.first,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = Color.White,
+                    text = rich.sectionSubtitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    color = Color.White.copy(alpha = 0.70f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
-                if (texts.second.isNotBlank()) {
-                    Text(
-                        text = texts.second,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = Color.White.copy(alpha = 0.70f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
             }
         }
 
-        // Carrusel horizontal 16:9 con desplazamiento amortiguado estilo tvOS y navegación bidireccional.
         CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
@@ -159,13 +148,13 @@ private fun MediaPreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = remember { RoundedCornerShape(16.dp) }
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
 
     val scale = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
         label = "mediaCardScale",
     )
 
@@ -173,8 +162,8 @@ private fun MediaPreviewCard(
         ImageRequest.Builder(context)
             .data(item.backdropUrl)
             .bitmapConfig(Bitmap.Config.RGB_565)
-            .allowHardware(false)
-            .size(640, 360)
+            .allowHardware(true)
+            .size(480, 270)
             .build()
     }
 
@@ -230,7 +219,6 @@ private fun MediaPreviewCard(
                 }
             }
         }
-        // Título y metadato FUERA de la carátula, sobre el fondo oscuro.
         Text(
             text = item.title,
             style = MaterialTheme.typography.titleSmall.copy(

@@ -275,6 +275,15 @@ jobs:
             TARGETSDK=$(echo "${BADGING}" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -n1)
           fi
 
+          echo "::group::⚡ Baseline Profile check (speed-profile)"
+          if unzip -l "${OUT_APK}" | grep -q "assets/dexopt/baseline.prof"; then
+            unzip -l "${OUT_APK}" | grep "assets/dexopt/baseline.prof"
+            echo "✅ Baseline Profile packaged in APK (ART speed-profile ready)"
+          else
+            echo "::warning title=BaselineProfile::assets/dexopt/baseline.prof not found in APK"
+          fi
+          echo "::endgroup::"
+
           (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
           APK_NAME=$(basename "${OUT_APK}")
           APK_SIZE=$(du -h "${OUT_APK}" | cut -f1)

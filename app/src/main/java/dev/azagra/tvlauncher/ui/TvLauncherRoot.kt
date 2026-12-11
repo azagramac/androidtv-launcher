@@ -36,12 +36,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.TvLauncherUiState
 import dev.azagra.tvlauncher.TvLauncherViewModel
 import dev.azagra.tvlauncher.data.AppHomePreviewState
+import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.NavTab
+import dev.azagra.tvlauncher.data.NetworkState
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.components.AmbientWallpaperLayer
 import dev.azagra.tvlauncher.ui.components.AppActionDialog
@@ -52,6 +55,7 @@ import dev.azagra.tvlauncher.ui.components.SettingsDrawer
 import dev.azagra.tvlauncher.ui.components.TopBar
 import dev.azagra.tvlauncher.ui.theme.TvColors
 import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
@@ -74,17 +78,20 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         }
     }
 
-    val currentAccent = Color(state.accentColor)
-    val accentTokens = remember(state.accentColor) {
-        dynamicAccentTokens(currentAccent)
-    }
-
     val homeApps = remember(state.pinned, state.apps) {
         val pinnedPkgs = state.pinned.mapTo(HashSet()) { it.packageName }
         state.pinned + state.apps.filter { it.packageName !in pinnedPkgs }
     }
     val hasApps = homeApps.isNotEmpty()
-    val hasRichCarousel = (state.preview as? AppHomePreviewState.RichContent)?.items?.isNotEmpty() == true
+
+    // Resolución dinámica del foco superior sin recomponer AppDock cuando cambia el carrusel.
+    val resolveDockUpFocus = remember(state.settings.showContentPreview) {
+        {
+            val hasRich = (viewModel.previewState.value.preview as? AppHomePreviewState.RichContent)
+                ?.items?.isNotEmpty() == true
+            if (state.settings.showContentPreview && hasRich) carouselFocus else topBarFocus
+        }
+    }
 
     // Foco inicial / al cambiar de pestaña o pulsar HOME.
     LaunchedEffect(state.tab, state.homeTick, hasApps) {
@@ -118,29 +125,32 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // CAPA 1: Fondo ambiental dinámico a pantalla completa (backdrop / collage Jellyfin / marca).
+        // CAPA 1: Fondo ambiental dinámico aislado (no recompone TvLauncherRoot ni AppDock).
         AmbientWallpaperLayer(
-            preview = state.preview,
-            focusedBackdropUrl = state.focusedPreviewBackdrop,
-            accentColor = currentAccent,
+            previewStateFlow = viewModel.previewState,
+            accentColorFlow = viewModel.accentColor,
         )
 
-        // CAPA 2 + CAPA 3: Cabecera superior, carrusel contextual (sin botón "Abrir aplicación") y dock inferior.
+        // CAPA 2 + CAPA 3: Cabecera superior, carrusel contextual y dock inferior.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties { canFocus = state.tab != NavTab.SETTINGS },
         ) {
-            TopBar(
+            TopBarSection(
                 tab = state.tab,
                 network = state.network,
                 clock = state.clock,
-                accent = accentTokens,
+                accentColorFlow = viewModel.accentColor,
                 activeTabFocus = topBarFocus,
-                downFocus = when {
-                    state.tab == NavTab.APPS -> gridFocus
-                    state.settings.showContentPreview && hasRichCarousel -> carouselFocus
-                    else -> dockFocus
+                resolveDownFocus = {
+                    val hasRich = (viewModel.previewState.value.preview as? AppHomePreviewState.RichContent)
+                        ?.items?.isNotEmpty() == true
+                    when {
+                        state.tab == NavTab.APPS -> gridFocus
+                        state.settings.showContentPreview && hasRich -> carouselFocus
+                        else -> dockFocus
+                    }
                 },
                 onTab = { target ->
                     if (target == NavTab.HOME && state.tab == NavTab.HOME) {
@@ -153,7 +163,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             Box(Modifier.weight(1f).fillMaxSize()) {
                 AnimatedContent(
                     targetState = state.tab == NavTab.APPS,
-                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
                     label = "tabContentTransition",
                 ) { isAppsTab ->
                     if (isAppsTab) {
@@ -176,8 +186,8 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                             Spacer(Modifier.weight(1f))
                             if (state.settings.showContentPreview) {
                                 ContextualContentRow(
-                                    state = state.preview,
-                                    accentColor = accentTokens.buttonContainer,
+                                    previewStateFlow = viewModel.previewState,
+                                    accentColorFlow = viewModel.accentColor,
                                     carouselFocus = carouselFocus,
                                     upFocus = topBarFocus,
                                     downFocus = dockFocus,
@@ -192,10 +202,10 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                     style = state.settings.iconStyle,
                                     colorCache = appColorCache,
                                     firstItemFocus = dockFocus,
-                                    upFocus = if (state.settings.showContentPreview && hasRichCarousel) carouselFocus else topBarFocus,
+                                    resolveUpFocus = resolveDockUpFocus,
                                     homeTick = state.homeTick,
                                     movingPackage = state.movingPackage,
-                                    onAccentColor = accentTokens.onButtonContainer,
+                                    onAccentColor = TvColors.OnAccent,
                                     onFocused = viewModel::onAppFocused,
                                     onClick = viewModel::launchApp,
                                     onMenu = { menuApp = it },
@@ -215,7 +225,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                                 Text(
                                     text = bottomHint,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (state.movingPackage != null) accentTokens.buttonContainer else Color.White.copy(alpha = 0.55f),
+                                    color = if (state.movingPackage != null) TvColors.Accent else Color.White.copy(alpha = 0.55f),
                                     modifier = Modifier.padding(start = 48.dp, bottom = 14.dp),
                                 )
                             } else {
@@ -230,8 +240,8 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         // Scrim oscuro a pantalla completa detrás de la hoja flotante de ajustes.
         androidx.compose.animation.AnimatedVisibility(
             visible = state.tab == NavTab.SETTINGS,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
         ) {
             Box(
                 modifier = Modifier
@@ -245,34 +255,24 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             visible = state.tab == NavTab.SETTINGS,
             modifier = Modifier.align(Alignment.CenterEnd),
             enter = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeOut(tween(150)),
+            exit = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeOut(tween(140)),
         ) {
-            SettingsDrawer(
-                settings = state.settings,
-                network = state.network,
-                clock = state.clock,
-                developerOptionsAvailable = state.developerOptionsAvailable,
-                accent = accentTokens,
-                firstItemFocus = drawerFocus,
-                onNetwork = viewModel::openNetworkSettings,
-                onAllApps = viewModel::openAllAppsSettings,
-                onSystem = viewModel::openSystemSettings,
-                onDeveloperOptions = viewModel::openDeveloperOptions,
-                onCycleIconStyle = viewModel::cycleIconStyle,
-                onShowPreview = viewModel::setShowContentPreview,
-                onShowNonTv = viewModel::setShowNonTvApps,
-                onExport = viewModel::exportBackup,
-                onImport = viewModel::importBackup,
+            SettingsDrawerSection(
+                state = state,
+                accentColorFlow = viewModel.accentColor,
+                drawerFocus = drawerFocus,
+                viewModel = viewModel,
             )
         }
     }
 
     menuApp?.let { app ->
         val pinned = app.packageName in state.settings.pinnedPackages
+        val dialogAccent = remember(app.accentColor) { dynamicAccentTokens(Color(app.accentColor)).buttonContainer }
         AppActionDialog(
             app = app,
             pinned = pinned,
-            accentColor = accentTokens.buttonContainer,
+            accentColor = dialogAccent,
             onDismiss = { menuApp = null },
             onOpen = { viewModel.launchApp(app) },
             onStartMove = { viewModel.startMoving(app) },
@@ -281,6 +281,57 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             onUninstall = { viewModel.uninstallApp(app) },
         )
     }
+}
+
+@Composable
+private fun TopBarSection(
+    tab: NavTab,
+    network: NetworkState,
+    clock: ClockState,
+    accentColorFlow: StateFlow<Int>,
+    activeTabFocus: FocusRequester,
+    resolveDownFocus: () -> FocusRequester,
+    onTab: (NavTab) -> Unit,
+) {
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val accentTokens = remember(accentInt) { dynamicAccentTokens(Color(accentInt)) }
+    TopBar(
+        tab = tab,
+        network = network,
+        clock = clock,
+        accent = accentTokens,
+        activeTabFocus = activeTabFocus,
+        resolveDownFocus = resolveDownFocus,
+        onTab = onTab,
+    )
+}
+
+@Composable
+private fun SettingsDrawerSection(
+    state: TvLauncherUiState,
+    accentColorFlow: StateFlow<Int>,
+    drawerFocus: FocusRequester,
+    viewModel: TvLauncherViewModel,
+) {
+    val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val accentTokens = remember(accentInt) { dynamicAccentTokens(Color(accentInt)) }
+    SettingsDrawer(
+        settings = state.settings,
+        network = state.network,
+        clock = state.clock,
+        developerOptionsAvailable = state.developerOptionsAvailable,
+        accent = accentTokens,
+        firstItemFocus = drawerFocus,
+        onNetwork = viewModel::openNetworkSettings,
+        onAllApps = viewModel::openAllAppsSettings,
+        onSystem = viewModel::openSystemSettings,
+        onDeveloperOptions = viewModel::openDeveloperOptions,
+        onCycleIconStyle = viewModel::cycleIconStyle,
+        onShowPreview = viewModel::setShowContentPreview,
+        onShowNonTv = viewModel::setShowNonTvApps,
+        onExport = viewModel::exportBackup,
+        onImport = viewModel::importBackup,
+    )
 }
 
 @Composable
