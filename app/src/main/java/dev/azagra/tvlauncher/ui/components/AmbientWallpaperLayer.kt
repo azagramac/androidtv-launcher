@@ -59,13 +59,14 @@ private val bakedWallpaperCache = LruCache<String, ImageBitmap>(12)
 @Immutable
 private sealed interface WallpaperTarget {
     val cacheKey: String
-    data class Backdrop(val url: String, val accentInt: Int) : WallpaperTarget {
+    val accentInt: Int
+    data class Backdrop(val url: String, override val accentInt: Int) : WallpaperTarget {
         override val cacheKey: String = "bd|$url|$accentInt"
     }
-    data class PosterCollage(val packageName: String, val posterUrls: List<String>, val accentInt: Int) : WallpaperTarget {
+    data class PosterCollage(val packageName: String, val posterUrls: List<String>, override val accentInt: Int) : WallpaperTarget {
         override val cacheKey: String = "col|$packageName|${posterUrls.size}|$accentInt"
     }
-    data class BrandFallback(val packageName: String, val banner: ImageBitmap?, val accentInt: Int) : WallpaperTarget {
+    data class BrandFallback(val packageName: String, val banner: ImageBitmap?, override val accentInt: Int) : WallpaperTarget {
         override val cacheKey: String = "br|$packageName|${banner != null}|$accentInt"
     }
 }
