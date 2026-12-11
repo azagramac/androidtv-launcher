@@ -61,7 +61,8 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 - During D-Pad animations, Compose renders **a single opaque `Image` blit** (`ContentScale.FillBounds`, `FilterQuality.Low`) with zero `Crossfade` offscreen FBOs (`saveLayer`) and zero per-frame gradient shaders.
 
 ### 2. Pre-Baked Dual-Color Card Glow (`AppRow.kt`)
-- Each focused `AppDockCard` pre-bakes its dual-color elliptical aura (`primaryColor` top-left + `secondaryColor` bottom-right) into a **`128×84` `ARGB_8888` → `HARDWARE`** texture cached in `cardGlowCache` (`LruCache(32)`, ~42 KB each).
+- Each focused `AppDockCard` pre-bakes its symmetric dual-color elliptical aura (`primaryColor` at `40%` + `secondaryColor` at `60%`, `rX = 40%` fading cleanly to `0x00000000` at the bitmap border) into a **`128×84` `ARGB_8888` → `HARDWARE`** texture cached in `cardGlowCache` (`LruCache(32)`, ~42 KB each).
+- `spreadX = 14.dp` (`spreadY = 20.dp`) keeps the glow strictly inside the `14.54.dp` gap between the `1.07×` focused card and its neighbors (`20.dp` spacing), preventing any Z-order tinting on adjacent white cards.
 - `drawWithCache` / `onDrawWithContent` draws the cached halo with a single bilinear `drawImage(..., alpha = g)` and a `2.5.dp` gradient `drawRoundRect` border, with **zero allocations and zero recompositions per frame**.
 - Focus scale (`spring(dampingRatio = 0.85f, stiffness = 520f)`) and scroll (`TvSmoothBringIntoViewSpec`) are calibrated for 60 Hz (`16.67 ms`).
 
@@ -75,15 +76,15 @@ On Mali-G31 MP2 at `1920×1080` (`2.07M` pixels), executing 5 full-screen passes
 
 Measured via `adb shell dumpsys gfxinfo dev.azagra.tvlauncher framestats` across an identical 10-second Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with ART `speed-profile`:
 
-| Metric | Build 15 (Live Shaders) | Build 18 (Pre-Baked Hardware) | Improvement |
+| Metric | Build 15 (Live Shaders) | Build 19 (Pre-Baked Hardware, 2 series) | Improvement |
 |---|---:|---:|---|
-| **Frames rendered (10 s burst)** | 261 | **425** | **+63%** |
-| **Janky frames** | 87.36% | **8.00%** | **11× lower** |
-| **Missed Vsync** | 140 | **0** | **100% eliminated** |
-| **Slow bitmap uploads** | 1 | **0** | **0 uploads** |
-| **GPU P50 / P90 / P95 / P99** | > 50 ms | **8 / 12 / 13 / 15 ms** | **100% of GPU frames ≤ 16 ms** |
-| **Total P50 / P90 / P99** | 85 / 121 / 150 ms | **18 / 27 / 48 ms** | **4.7× faster median** |
-| **Cold start to focus** | ~300 ms | **297 ms** | `speed-profile` AOT |
+| **Frames rendered (10 s burst)** | 261 | **410.5** | **+57%** |
+| **Janky frames** | 87.36% | **9.39%** | **9.3× lower** |
+| **Missed Vsync** | 140 | **0.0** | **100% eliminated** |
+| **Slow bitmap uploads** | 1 | **0.0** | **0 uploads** |
+| **GPU P50 / P90 / P95 / P99** | > 50 ms | **8.0 / 12.0 / 13.5 / 14.5 ms** | **100% of GPU frames ≤ 16 ms** |
+| **Total P50 / P90 / P99** | 85 / 121 / 150 ms | **18.0 / 26.5 / 54.5 ms** | **4.7× faster median** |
+| **Cold start to focus** | ~300 ms | **301 ms** | `speed-profile` AOT |
 
 ---
 

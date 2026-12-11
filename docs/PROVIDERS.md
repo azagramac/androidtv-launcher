@@ -12,7 +12,7 @@ You can configure **Jellyfin** and **TMDB** directly from the TV interface (**Se
 Connecting your local Jellyfin server enables the *"Recently added in Jellyfin"* carousel (Movies & Series with playback progress bars), the tilted diagonal poster collage wallpaper, and direct deep-linking into `StartupActivity`.
 
 ### How to get your Jellyfin API Key
-1. Open your Jellyfin web interface (e.g. `http://10.20.1.10:8096`) and log in as an administrator.
+1. Open your Jellyfin web interface (e.g. `http://192.168.1.100:8096`) and log in as an administrator.
 2. Go to **Dashboard** (top-left menu) → **Advanced** → **API Keys**.
 3. Click the **`+`** button, name it `Android TV Launcher`, and save.
 4. Copy the generated **API Key** (32-character hex token).
@@ -20,7 +20,7 @@ Connecting your local Jellyfin server enables the *"Recently added in Jellyfin"*
 ### How to enter it in the launcher
 1. On your TV, go to **Settings** (top bar) → **Content providers → Jellyfin server**.
 2. Fill in:
-   - **Server URL:** e.g. `http://10.20.1.10:8096` (include `http://` or `https://` and port, no trailing slash needed).
+   - **Server URL:** e.g. `http://192.168.1.100:8096` (include `http://` or `https://` and port, no trailing slash needed).
    - **API Key / Token:** paste the token from step 4.
    - **User ID:** *(Optional)* leave blank to auto-detect the first user on your server.
 3. Select **Save**. The launcher immediately invalidates any cached/offline state and loads your library in the background.

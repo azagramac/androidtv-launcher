@@ -36,11 +36,11 @@
 
 | Prime Video (TMDB + Full-Screen Backdrop) | Jellyfin (Local Library + Diagonal Poster Collage) |
 | :---: | :---: |
-| ![Prime Video Home](docs/assets/build18-prime.png) | ![Jellyfin Home](docs/assets/build18-jellyfin.png) |
+| ![Prime Video Home](docs/assets/home-prime.png) | ![Jellyfin Home](docs/assets/home-jellyfin.png) |
 
 | Disney+ (TMDB + Teal/Green Dual Halo) | TDT Spain (Soft Brand Ambient Fallback) |
 | :---: | :---: |
-| ![Disney+ Home](docs/assets/build18-disney.png) | ![TDT Spain Home](docs/assets/build18-tdt.png) |
+| ![Disney+ Home](docs/assets/home-disney.png) | ![TDT Spain Home](docs/assets/home-brand-fallback.png) |
 
 ---
 
@@ -60,12 +60,12 @@
   - **TMDB Streaming Catalog (`es-ES` / `ES`):** Populates trending & new releases for Prime Video, Disney+, Netflix, Max, Apple TV+, and SkyShowtime even when Android TV 14 restricts `TvProvider` (`ACCESS_ALL_EPG_DATA`), launching direct media search/deep-links into each app.
 - **Total Per-App Isolation:** Parallel `SupervisorJob` prewarming, short `2.5 s` HTTP timeouts with immediate socket cancellation on D-Pad move, and RAM negative-cache cooldowns (`60 s` NAS / `30 s` TMDB) so an unreachable NAS never blocks or delays other apps.
 - **Smooth D-Pad Navigation & Move Mode:** `TvSmoothBringIntoViewSpec` for cushioned tvOS-style scrolling in **Home** and **Apps**, direct `DPAD_UP`/`DPAD_DOWN` between dock, carousel, and top bar, and in-place dock reordering (**Move Mode**).
-- **Compact Quick Settings Drawer & Backup:** Network-aware shortcuts (Ethernet/Wi-Fi), All Apps, System Settings, Developer Options (auto-detected), visual toggles, and atomic JSON backup/restore (`tv_launcher_backup.json`).
+- **Compact Quick Settings Drawer & Backup:** Network-aware shortcuts (Ethernet/Wi-Fi + automatic green **VPN** badge when WireGuard or any Android VPN is active), All Apps, System Settings, Developer Options (auto-detected), **in-app Jellyfin & TMDB configuration dialogs**, visual toggles, and atomic JSON backup/restore (`tv_launcher_backup.json`).
 
 ### ⚡ Engineered for Real 60 FPS on Modest TV GPUs & NAND Longevity
 - **Pre-Baked Hardware Textures (Mali-G31 MP2 Tuned):**
-  - Full-screen wallpapers (`960×540` `RGB_565` → `Bitmap.Config.HARDWARE`) and dual-color card halos (`128×84` `HARDWARE`) are pre-baked off the main thread and cached in VRAM (`LruCache`), reducing GPU render time from `50.7 ms` to **`8 ms` median (`15 ms` P99)** with **`0` missed Vsyncs** on Nokia Streaming Box 8010.
-  - Isolated `StateFlow`s (`accentColor`, `previewState`) ensure D-Pad focus changes never recompose the root or dock.
+  - Full-screen wallpapers (`960×540` `RGB_565` → `Bitmap.Config.HARDWARE`) and symmetric dual-color card halos (`128×84` `HARDWARE`, contained cleanly within dock spacing) are pre-baked off the main thread and cached in VRAM (`LruCache`), reducing GPU render time from `50.7 ms` to **`8.0 ms` median (`14.5 ms` P99)** with **`0` missed Vsyncs** on Nokia Streaming Box 8010.
+  - Isolated `StateFlow`s (`accentColor`, `previewState`) ensure D-Pad focus changes never recompose the root or dock, and `MemoryTrimPolicy` releases VRAM caches only when backgrounded under memory pressure.
 - **NAND Flash Protection:** Coil disk cache is disabled (`CachePolicy.DISABLED`, 25% RAM cache), feedless apps cache `emptyList()` in RAM, and JSON metadata caches only write to disk when content actually changes (24 h TMDB / 2 h Jellyfin TTL).
 - **R8 + ART `speed-profile` Baseline Profile:** Ships minified, resource-shrunk, and verified with `assets/dexopt/baseline.prof` for sub-300 ms cold starts.
 

@@ -121,15 +121,35 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 .collect { appsRepo.setShowNonTvApps(it) }
         }
 
+        // Recuperación automática tras reinicio / reconexión de Wi-Fi o Ethernet:
+        // limpia los cooldowns de fallo en frío y dispara recarga inmediata del foco y del prewarm.
+        val networkOnline = container.network.state
+            .map { it !is NetworkState.Disconnected }
+            .distinctUntilChanged()
+
+        viewModelScope.launch {
+            var wasOffline = false
+            networkOnline.collect { online ->
+                if (online && wasOffline) {
+                    TvDiagLog.action("networkRestored", "clearing offline cooldowns and refreshing previews")
+                    previews.onNetworkRestored()
+                }
+                wasOffline = !online
+            }
+        }
+
         // Precalentamiento PARALELO y AISLADO (SupervisorJob): si Jellyfin no tiene NAS,
         // Prime Video, Disney+ y Netflix cargan igualmente en paralelo sin esperar ni bloquearse.
+        // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
         viewModelScope.launch(SupervisorJob()) {
             combine(
                 settingsStore.settings,
                 appsRepo.apps.map { list -> list.map { it.packageName }.toSet() }.distinctUntilChanged(),
-            ) { s, installedPkgs -> s to installedPkgs }
+                networkOnline,
+            ) { s, installedPkgs, online -> Triple(s, installedPkgs, online) }
                 .distinctUntilChanged { old, new ->
-                    old.second == new.second &&
+                    old.third == new.third &&
+                        old.second == new.second &&
                         old.first.showContentPreview == new.first.showContentPreview &&
                         old.first.jellyfinUrl == new.first.jellyfinUrl &&
                         old.first.jellyfinApiKey == new.first.jellyfinApiKey &&
@@ -137,7 +157,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         old.first.tmdbApiKey == new.first.tmdbApiKey &&
                         old.first.pinnedPackages == new.first.pinnedPackages
                 }
-                .collect { (s, installedPkgs) ->
+                .collect { (s, installedPkgs, _) ->
                     if (!s.showContentPreview) return@collect
                     val tmdbKey = effectiveTmdbKey(s)
                     val supportedTmdb = previews.tmdbSupportedPackages()

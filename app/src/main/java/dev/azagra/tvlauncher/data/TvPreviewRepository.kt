@@ -101,6 +101,16 @@ class TvPreviewRepository(context: Context) {
         _invalidations.tryEmit(Unit)
     }
 
+    /**
+     * Invocado al recuperar red (p. ej. cuando Wi-Fi/Ethernet termina de conectar tras un reinicio):
+     * limpia los cooldowns de fallo en RAM y notifica a la UI para recargar el foco actual automáticamente.
+     */
+    fun onNetworkRestored() {
+        jellyfinUnreachableUntilMs = 0L
+        tmdb.clearNegativeCooldowns()
+        _invalidations.tryEmit(Unit)
+    }
+
     private fun cacheKeyFor(
         packageName: String,
         jellyfinUrl: String,
