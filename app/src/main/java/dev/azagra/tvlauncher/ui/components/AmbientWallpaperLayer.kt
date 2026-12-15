@@ -45,7 +45,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import dev.azagra.tvlauncher.ui.InputActivity
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.max
@@ -176,6 +178,12 @@ fun AmbientWallpaperLayer(
         if (!isPanActive) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
+            // Pausa total (0 frames solicitados) mientras se navega con el mando: el paneo solo avanza en reposo.
+            if (!InputActivity.isIdle()) {
+                lastNanos = 0L
+                delay(150)
+                continue
+            }
             withFrameNanos { nowNanos ->
                 if (lastNanos != 0L) {
                     val dtSec = ((nowNanos - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f

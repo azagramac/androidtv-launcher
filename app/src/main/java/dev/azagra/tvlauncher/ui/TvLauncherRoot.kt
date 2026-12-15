@@ -83,7 +83,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
     val isAppsView = lastContentTab == NavTab.APPS
 
-    // Modo Oscuro (#4C4B39) / Modo Claro (#9D9C9D) en Aplicaciones (Automático amanecer/anochecer o manual).
+    // Modo Oscuro (#474747) / Modo Claro (#919191) en Aplicaciones (Automático amanecer/anochecer o manual).
     val isAppsDark = remember(state.settings.appsThemeMode, state.clock.isNight) {
         SolarSchedule.resolveAppsDarkMode(state.settings.appsThemeMode, state.clock.isNight)
     }
@@ -136,7 +136,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             gridController.requestFocus()
         } else {
             (state.settings.showContentPreview && carouselController.requestFocus()) ||
-                dockController.requestFocus()
+                    dockController.requestFocus()
         }
     }
 
@@ -177,7 +177,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
 
     Box(Modifier.fillMaxSize()) {
         // CAPA 1: En Inicio renderiza el fondo ambiental dinámico con paneo suave a 60 Hz;
-        // en Aplicaciones se oculta por completo y muestra el fondo sólido limpio (#4C4B39 oscuro / #9D9C9D claro).
+        // en Aplicaciones se oculta por completo y muestra el fondo sólido limpio (#474747 oscuro / #919191 claro).
         if (isAppsView) {
             Box(
                 modifier = Modifier

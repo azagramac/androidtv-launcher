@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        dev.azagra.tvlauncher.ui.InputActivity.markKey()
         val consumed = super.dispatchKeyEvent(event)
         TvDiagLog.key(event, consumed)
         return consumed
