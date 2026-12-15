@@ -60,4 +60,9 @@
     <string name="action_save">Guardar</string>
     <string name="action_clear">Borrar</string>
     <string name="action_cancel">Cancelar</string>
+    <string name="settings_apps_theme">Tema en Aplicaciones</string>
+    <string name="settings_apps_theme_sub_auto">Amanecer / anochecer automático</string>
+    <string name="theme_mode_auto">Automático</string>
+    <string name="theme_mode_dark">Modo oscuro</string>
+    <string name="theme_mode_light">Modo claro</string>
 </resources>

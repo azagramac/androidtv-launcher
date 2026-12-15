@@ -60,4 +60,9 @@
     <string name="action_save">Salva</string>
     <string name="action_clear">Cancella</string>
     <string name="action_cancel">Annulla</string>
+    <string name="settings_apps_theme">Tema vista App</string>
+    <string name="settings_apps_theme_sub_auto">Alba / tramonto automatico</string>
+    <string name="theme_mode_auto">Auto</string>
+    <string name="theme_mode_dark">Scuro</string>
+    <string name="theme_mode_light">Chiaro</string>
 </resources>

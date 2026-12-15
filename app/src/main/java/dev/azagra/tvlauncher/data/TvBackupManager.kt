@@ -20,6 +20,7 @@ object TvBackupManager {
             .put("app", APP_ID)
             .put("version", VERSION)
             .put("iconStyle", s.iconStyle.name)
+            .put("appsThemeMode", s.appsThemeMode.name)
             .put("showContentPreview", s.showContentPreview)
             .put("showNonTvApps", s.showNonTvApps)
             .put("pinned", pinned)
@@ -37,10 +38,13 @@ object TvBackupManager {
         if (o.optString("app") != APP_ID || o.optInt("version", -1) != VERSION) return null
         val style = runCatching { IconContainerStyle.valueOf(o.getString("iconStyle")) }.getOrNull()
             ?: return null
+        val themeMode = o.optString("appsThemeMode", AppsThemeMode.AUTO.name)
+            .let { runCatching { AppsThemeMode.valueOf(it) }.getOrDefault(AppsThemeMode.AUTO) }
         val arr = o.optJSONArray("pinned") ?: return null
         val pinned = (0 until arr.length()).map { arr.getString(it) }.filter { it.isNotBlank() }.distinct()
         return TvLauncherSettings(
             iconStyle = style,
+            appsThemeMode = themeMode,
             showContentPreview = o.optBoolean("showContentPreview", true),
             showNonTvApps = o.optBoolean("showNonTvApps", false),
             pinnedPackages = pinned,

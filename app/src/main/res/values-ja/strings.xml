@@ -60,4 +60,9 @@
     <string name="action_save">保存</string>
     <string name="action_clear">消去</string>
     <string name="action_cancel">キャンセル</string>
+    <string name="settings_apps_theme">アプリ画面のテーマ</string>
+    <string name="settings_apps_theme_sub_auto">日の出・日の入りで自動切替</string>
+    <string name="theme_mode_auto">自動</string>
+    <string name="theme_mode_dark">ダーク</string>
+    <string name="theme_mode_light">ライト</string>
 </resources>

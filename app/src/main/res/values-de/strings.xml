@@ -60,4 +60,9 @@
     <string name="action_save">Speichern</string>
     <string name="action_clear">Löschen</string>
     <string name="action_cancel">Abbrechen</string>
+    <string name="settings_apps_theme">Apps-Design</string>
+    <string name="settings_apps_theme_sub_auto">Sonnenauf- / -untergang</string>
+    <string name="theme_mode_auto">Auto</string>
+    <string name="theme_mode_dark">Dunkel</string>
+    <string name="theme_mode_light">Hell</string>
 </resources>

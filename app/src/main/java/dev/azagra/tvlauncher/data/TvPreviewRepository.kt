@@ -31,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /**
@@ -45,9 +46,10 @@ class TvPreviewRepository(context: Context) {
     private val appContext = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
     private val cache = LruCache<String, List<PreviewMediaItem>>(24)
+    private val ramLoadedAtElapsedMs = ConcurrentHashMap<String, Long>()
+    private val refreshBackoffUntilElapsedMs = ConcurrentHashMap<String, Long>()
     private val tmdb = TmdbCatalogRepository(appContext)
     private val jellyfinDiskCacheFile = File(appContext.cacheDir, "jellyfin_latest_cache.json")
-    @Volatile private var jellyfinCachedAtMs = 0L
     @Volatile private var jellyfinUnreachableUntilMs = 0L
     @Volatile private var lastJellyfinPersistedPayload: String? = null
     @Volatile private var tvProviderDenied = false
@@ -66,6 +68,8 @@ class TvPreviewRepository(context: Context) {
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
                     cache.evictAll()
+                    ramLoadedAtElapsedMs.clear()
+                    refreshBackoffUntilElapsedMs.clear()
                     _invalidations.tryEmit(Unit)
                 }
             }
@@ -88,9 +92,10 @@ class TvPreviewRepository(context: Context) {
 
     fun invalidateJellyfin() {
         jellyfinUnreachableUntilMs = 0L
-        jellyfinCachedAtMs = 0L
         lastJellyfinPersistedPayload = null
         cache.evictAll()
+        ramLoadedAtElapsedMs.clear()
+        refreshBackoffUntilElapsedMs.clear()
         runCatching { if (jellyfinDiskCacheFile.exists()) jellyfinDiskCacheFile.delete() }
         _invalidations.tryEmit(Unit)
     }
@@ -98,6 +103,8 @@ class TvPreviewRepository(context: Context) {
     fun invalidateTmdb() {
         tmdb.clearCache()
         cache.evictAll()
+        ramLoadedAtElapsedMs.clear()
+        refreshBackoffUntilElapsedMs.clear()
         _invalidations.tryEmit(Unit)
     }
 
@@ -107,6 +114,7 @@ class TvPreviewRepository(context: Context) {
      */
     fun onNetworkRestored() {
         jellyfinUnreachableUntilMs = 0L
+        refreshBackoffUntilElapsedMs.clear()
         tmdb.clearNegativeCooldowns()
         _invalidations.tryEmit(Unit)
     }
@@ -122,7 +130,11 @@ class TvPreviewRepository(context: Context) {
         else -> packageName
     }
 
-    /** Lectura síncrona O(1) en RAM (0 ms, sin I/O). Devuelve null si aún no está en memoria. */
+    /**
+     * Lectura síncrona O(1) en RAM (0 ms, sin I/O).
+     * Aplica Stale-While-Revalidate: nunca expulsa los datos antiguos al vencer las 6 h hasta que
+     * `refreshInBackground` tenga los nuevos listos.
+     */
     fun peekCached(
         packageName: String,
         jellyfinUrl: String = "",
@@ -130,11 +142,7 @@ class TvPreviewRepository(context: Context) {
         tmdbApiKey: String = "",
     ): List<PreviewMediaItem>? {
         val key = cacheKeyFor(packageName, jellyfinUrl, jellyfinUserId, tmdbApiKey)
-        cache.get(key)?.let { cached ->
-            if (!isJellyfinPackage(packageName) || System.currentTimeMillis() - jellyfinCachedAtMs < JELLYFIN_CACHE_TTL_MS) {
-                return cached
-            }
-        }
+        cache.get(key)?.let { return it }
         if (tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null) {
             tmdb.peekMemory(packageName, tmdbApiKey)?.let { return it }
         }
@@ -142,6 +150,69 @@ class TvPreviewRepository(context: Context) {
             return emptyList()
         }
         return null
+    }
+
+    /** Comprueba sin bloqueo si el catálogo dinámico en RAM de `packageName` ha superado el TTL de 6 horas. */
+    fun isRamCacheExpired(
+        packageName: String,
+        jellyfinUrl: String = "",
+        jellyfinUserId: String = "",
+        tmdbApiKey: String = "",
+    ): Boolean {
+        val isDynamic = isJellyfinPackage(packageName) ||
+            (tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null)
+        if (!isDynamic) return false
+        val key = cacheKeyFor(packageName, jellyfinUrl, jellyfinUserId, tmdbApiKey)
+        if (cache.get(key) == null) return false
+        val now = SystemClock.elapsedRealtime()
+        if (now < (refreshBackoffUntilElapsedMs[key] ?: 0L)) return false
+        return isCatalogAgeExpired(ramLoadedAtElapsedMs[key], now, RAM_CATALOG_TTL_MS)
+    }
+
+    /**
+     * Refresca en segundo plano (`Dispatchers.IO`) un catálogo expirado (> 6 h) SIN escribir en NAND
+     * y SIN borrar los datos previos en RAM si la petición remota falla.
+     */
+    suspend fun refreshInBackground(
+        packageName: String,
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
+        jellyfinUserId: String = "",
+        tmdbApiKey: String = "",
+    ): List<PreviewMediaItem>? = withContext(Dispatchers.IO) {
+        val cacheKey = cacheKeyFor(packageName, jellyfinUrl, jellyfinUserId, tmdbApiKey)
+        val fresh: List<PreviewMediaItem>? = runCatching {
+            when {
+                isJellyfinPackage(packageName) -> {
+                    if (jellyfinUrl.isNotBlank() && jellyfinApiKey.isNotBlank()) {
+                        withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) {
+                            queryJellyfinApi(packageName, jellyfinUrl, jellyfinApiKey, jellyfinUserId)
+                        }?.takeIf { it.isNotEmpty() }
+                    } else {
+                        withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                            queryJellyfinProvider(packageName)
+                        }?.takeIf { it.isNotEmpty() }
+                    }
+                }
+                tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> {
+                    tmdb.refreshMemoryOnly(packageName, tmdbApiKey)
+                }
+                else -> null
+            }
+        }.getOrNull()
+
+        val now = SystemClock.elapsedRealtime()
+        if (!fresh.isNullOrEmpty()) {
+            cache.put(cacheKey, fresh)
+            ramLoadedAtElapsedMs[cacheKey] = now
+            refreshBackoffUntilElapsedMs.remove(cacheKey)
+            TvDiagLog.action("catalogRefresh6h", "pkg=$packageName count=${fresh.size}")
+            fresh
+        } else {
+            refreshBackoffUntilElapsedMs[cacheKey] = now + REFRESH_RETRY_BACKOFF_MS
+            TvDiagLog.action("catalogRefreshDeferred", "pkg=$packageName keepStale=true")
+            null
+        }
     }
 
     suspend fun load(
@@ -152,28 +223,24 @@ class TvPreviewRepository(context: Context) {
         tmdbApiKey: String = "",
     ): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
         val cacheKey = cacheKeyFor(packageName, jellyfinUrl, jellyfinUserId, tmdbApiKey)
-        cache.get(cacheKey)?.let { cached ->
-            if (!isJellyfinPackage(packageName) || System.currentTimeMillis() - jellyfinCachedAtMs < JELLYFIN_CACHE_TTL_MS) {
-                return@withContext cached
-            }
-        }
+        cache.get(cacheKey)?.let { return@withContext it }
 
+        var initialAgeMs = 0L
         val items = runCatching {
             if (isJellyfinPackage(packageName)) {
                 if (SystemClock.elapsedRealtime() < jellyfinUnreachableUntilMs) {
                     return@runCatching emptyList()
                 }
                 if (jellyfinUrl.isNotBlank() && jellyfinApiKey.isNotBlank()) {
-                    val diskItems = readJellyfinDiskCache(cacheKey)
-                    if (diskItems != null) {
-                        jellyfinCachedAtMs = System.currentTimeMillis()
-                        return@runCatching diskItems
+                    val diskPair = readJellyfinDiskCacheWithAge(cacheKey)
+                    if (diskPair != null) {
+                        initialAgeMs = diskPair.second
+                        return@runCatching diskPair.first
                     }
                     val apiItems = withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) {
                         queryJellyfinApi(packageName, jellyfinUrl, jellyfinApiKey, jellyfinUserId)
                     }.orEmpty()
                     if (apiItems.isNotEmpty()) {
-                        jellyfinCachedAtMs = System.currentTimeMillis()
                         jellyfinUnreachableUntilMs = 0L
                         writeJellyfinDiskCacheIfChanged(cacheKey, apiItems)
                         return@runCatching apiItems
@@ -207,7 +274,11 @@ class TvPreviewRepository(context: Context) {
             }
             when {
                 fromTvProvider.isNotEmpty() -> fromTvProvider
-                tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> tmdb.load(packageName, tmdbApiKey)
+                tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> {
+                    val (tmdbItems, ageMs) = tmdb.loadWithAge(packageName, tmdbApiKey)
+                    initialAgeMs = ageMs
+                    tmdbItems
+                }
                 else -> emptyList()
             }
         }.getOrDefault(emptyList())
@@ -218,6 +289,10 @@ class TvPreviewRepository(context: Context) {
         val isDynamicFeed = isJellyfinPackage(packageName) || tmdb.providerFor(packageName) != null
         if (items.isNotEmpty() || !isDynamicFeed) {
             cache.put(cacheKey, items)
+            if (isDynamicFeed && items.isNotEmpty()) {
+                val now = SystemClock.elapsedRealtime()
+                ramLoadedAtElapsedMs[cacheKey] = now - initialAgeMs.coerceAtLeast(0L)
+            }
         }
         items
     }
@@ -549,12 +624,13 @@ class TvPreviewRepository(context: Context) {
         }
     }
 
-    private fun readJellyfinDiskCache(expectedKey: String): List<PreviewMediaItem>? = runCatching {
+    private fun readJellyfinDiskCacheWithAge(expectedKey: String): Pair<List<PreviewMediaItem>, Long>? = runCatching {
         if (!jellyfinDiskCacheFile.exists()) return null
         val root = JSONObject(jellyfinDiskCacheFile.readText())
         if (root.optString("key") != expectedKey) return null
         val ts = root.optLong("ts", 0L)
-        if (System.currentTimeMillis() - ts > JELLYFIN_CACHE_TTL_MS) return null
+        val ageMs = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
+        if (ageMs > JELLYFIN_CACHE_TTL_MS) return null
         val arr = root.optJSONArray("items") ?: return null
         lastJellyfinPersistedPayload = arr.toString()
         val out = ArrayList<PreviewMediaItem>(arr.length())
@@ -571,7 +647,7 @@ class TvPreviewRepository(context: Context) {
                 playbackProgress = if (o.has("progress")) o.optDouble("progress").toFloat() else null,
             )
         }
-        out.takeIf { it.isNotEmpty() }
+        out.takeIf { it.isNotEmpty() }?.let { it to ageMs }
     }.getOrNull()
 
     /** Escribe en NAND únicamente cuando los ítems de Jellyfin cambian realmente. */
@@ -601,17 +677,26 @@ class TvPreviewRepository(context: Context) {
         }
     }
 
-    private companion object {
-        const val MAX_ITEMS = 12
-        const val JELLYFIN_CONNECT_MS = 1_500
-        const val JELLYFIN_READ_MS = 2_000
-        const val JELLYFIN_TIMEOUT_MS = 2_500L
-        const val PROVIDER_TIMEOUT_MS = 1_200L
-        const val JELLYFIN_COOLDOWN_MS = 60_000L // 60 s de cooldown si la NAS está caída
-        const val JELLYFIN_CACHE_TTL_MS = 2 * 60 * 60 * 1000L // 2 horas (protección NAND)
-        const val JELLYFIN_PKG = "org.jellyfin.androidtv"
-        const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
-        const val JELLYFIN_ITEM_SCHEME = "jellyfin-item"
+    companion object {
+        const val RAM_CATALOG_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas de TTL por packageName en RAM
+        private const val REFRESH_RETRY_BACKOFF_MS = 15 * 60 * 1000L // 15 min si falla un refresco periódico
+        private const val MAX_ITEMS = 12
+        private const val JELLYFIN_CONNECT_MS = 1_500
+        private const val JELLYFIN_READ_MS = 2_000
+        private const val JELLYFIN_TIMEOUT_MS = 2_500L
+        private const val PROVIDER_TIMEOUT_MS = 1_200L
+        private const val JELLYFIN_COOLDOWN_MS = 60_000L // 60 s de cooldown si la NAS está caída
+        private const val JELLYFIN_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas (protección NAND)
+        private const val JELLYFIN_PKG = "org.jellyfin.androidtv"
+        private const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
+        private const val JELLYFIN_ITEM_SCHEME = "jellyfin-item"
+
+        /** Función pura verificable por tests unitarios para la expiración de 6 horas en caché RAM. */
+        internal fun isCatalogAgeExpired(
+            loadedAtElapsedMs: Long?,
+            nowElapsedMs: Long,
+            ttlMs: Long = RAM_CATALOG_TTL_MS,
+        ): Boolean = loadedAtElapsedMs != null && (nowElapsedMs - loadedAtElapsedMs) >= ttlMs
 
         val CHANNEL_PROJECTION = arrayOf(
             BaseColumns._ID,

@@ -27,6 +27,8 @@ object TvColors {
     val FocusBorder = Color(0xF2FFFFFF)
     val SubtleBorder = Color(0x18FFFFFF)
     val Scrim = Color(0xB3040508)
+    val AppsDarkBackground = Color(0xFF4C4B39)
+    val AppsLightBackground = Color(0xFF9D9C9D)
 }
 
 @Immutable

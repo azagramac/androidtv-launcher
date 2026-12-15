@@ -23,8 +23,15 @@ class SystemClockRepository(context: Context) {
 
     val state: Flow<ClockState> = callbackFlow {
         fun emit() {
-            // Se recrea el formateador en cada evento para recoger cambios de locale/zona/12-24h.
-            trySend(ClockState(DateFormat.getTimeFormat(appContext).format(Date())))
+            // Se recrea el formateador en cada evento para recoger cambios de locale/zona/12-24h
+            // y se recalcula el estado solar amanecer/anochecer localmente sin red ni escrituras en NAND.
+            val now = System.currentTimeMillis()
+            trySend(
+                ClockState(
+                    formattedTime = DateFormat.getTimeFormat(appContext).format(Date(now)),
+                    isNight = SolarSchedule.isNightAt(now),
+                ),
+            )
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) = emit()

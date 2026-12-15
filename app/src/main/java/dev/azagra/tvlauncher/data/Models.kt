@@ -12,6 +12,12 @@ enum class IconContainerStyle(val cornerDp: Int) {
     CLASSIC_16(16),
 }
 
+enum class AppsThemeMode {
+    AUTO,
+    DARK,
+    LIGHT,
+}
+
 @Immutable
 data class TvAppInfo(
     val packageName: String,
@@ -78,11 +84,15 @@ sealed interface NetworkState {
 }
 
 @Immutable
-data class ClockState(val formattedTime: String)
+data class ClockState(
+    val formattedTime: String,
+    val isNight: Boolean = true,
+)
 
 @Immutable
 data class TvLauncherSettings(
     val iconStyle: IconContainerStyle = IconContainerStyle.ROUNDED_22,
+    val appsThemeMode: AppsThemeMode = AppsThemeMode.AUTO,
     val showContentPreview: Boolean = true,
     val showNonTvApps: Boolean = false,
     /** Orden = orden de visualización en el dock. */

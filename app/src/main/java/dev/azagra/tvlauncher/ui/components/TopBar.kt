@@ -1,8 +1,10 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,7 +46,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,9 +76,53 @@ fun TopBar(
     accent: DynamicAccentTokens,
     activeTabFocus: FocusRequester,
     resolveDownFocus: () -> FocusRequester,
+    onNavigateDown: () -> Boolean,
     onTab: (NavTab) -> Unit,
+    isAppsView: Boolean = false,
+    isAppsLight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val appsSurfaceMix by animateFloatAsState(
+        targetValue = if (isAppsView) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "topAppsSurfaceMix",
+    )
+    val lightMix by animateFloatAsState(
+        targetValue = if (isAppsView && isAppsLight) 1f else 0f,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "topAppsLightMix",
+    )
+    val pillSelectedText = lerp(TvColors.OnSurface, Color(0xFF0E1116), lightMix)
+    val pillIdleText = lerp(
+        lerp(TvColors.OnSurfaceVariant, Color(0xFFE2E4EC), appsSurfaceMix),
+        Color(0xFF22262E),
+        lightMix,
+    )
+    val pillFocusFill = lerp(TvColors.OnSurface, Color(0xFF14171D), lightMix)
+    val pillFocusText = lerp(TvColors.Background, Color(0xFFF5F7FA), lightMix)
+    val pillSelectedBg = lerp(
+        lerp(accent.buttonContainer.copy(alpha = 0.22f), Color(0x33FFFFFF), appsSurfaceMix),
+        Color(0x26101318),
+        lightMix,
+    )
+    val capsuleBg = lerp(
+        lerp(TvColors.Surface1.copy(alpha = 0.72f), Color(0x6611141B), appsSurfaceMix),
+        Color(0x47FFFFFF),
+        lightMix,
+    )
+    val capsuleBorder = lerp(
+        lerp(TvColors.SubtleBorder, Color(0x33FFFFFF), appsSurfaceMix),
+        Color(0x38101318),
+        lightMix,
+    )
+    val downKeyHandler = Modifier.onPreviewKeyEvent { e ->
+        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+            onNavigateDown()
+        } else {
+            false
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -82,40 +134,55 @@ fun TopBar(
                 icon = Icons.Rounded.Home,
                 label = stringResource(R.string.nav_home),
                 selected = tab == NavTab.HOME,
-                accent = accent,
+                selectedBg = pillSelectedBg,
+                selectedTextColor = pillSelectedText,
+                idleTextColor = pillIdleText,
+                focusFillColor = pillFocusFill,
+                focusTextColor = pillFocusText,
                 modifier = Modifier
                     .then(if (tab == NavTab.HOME) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = resolveDownFocus() },
+                    .focusProperties { down = resolveDownFocus() }
+                    .then(downKeyHandler),
             ) { onTab(NavTab.HOME) }
             NavPill(
                 icon = Icons.Rounded.Apps,
                 label = stringResource(R.string.nav_apps),
                 selected = tab == NavTab.APPS,
-                accent = accent,
+                selectedBg = pillSelectedBg,
+                selectedTextColor = pillSelectedText,
+                idleTextColor = pillIdleText,
+                focusFillColor = pillFocusFill,
+                focusTextColor = pillFocusText,
                 modifier = Modifier
                     .then(if (tab == NavTab.APPS) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = resolveDownFocus() },
+                    .focusProperties { down = resolveDownFocus() }
+                    .then(downKeyHandler),
             ) { onTab(NavTab.APPS) }
             NavPill(
                 icon = Icons.Rounded.Settings,
                 label = stringResource(R.string.nav_settings),
                 selected = tab == NavTab.SETTINGS,
-                accent = accent,
+                selectedBg = pillSelectedBg,
+                selectedTextColor = pillSelectedText,
+                idleTextColor = pillIdleText,
+                focusFillColor = pillFocusFill,
+                focusTextColor = pillFocusText,
                 modifier = Modifier
                     .then(if (tab == NavTab.SETTINGS) Modifier.focusRequester(activeTabFocus) else Modifier)
-                    .focusProperties { down = resolveDownFocus() },
+                    .focusProperties { down = resolveDownFocus() }
+                    .then(downKeyHandler),
             ) { onTab(NavTab.SETTINGS) }
         }
         Spacer(Modifier.weight(1f))
         Row(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(TvColors.Surface1.copy(alpha = 0.72f))
-                .border(1.dp, TvColors.SubtleBorder, CircleShape)
+                .background(capsuleBg)
+                .border(1.dp, capsuleBorder, CircleShape)
                 .padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NetworkIndicator(network)
+            NetworkIndicator(network, tint = pillIdleText)
             if (network.isVpnActive) {
                 Spacer(Modifier.width(8.dp))
                 VpnActiveBadge()
@@ -124,7 +191,7 @@ fun TopBar(
             Text(
                 text = clock.formattedTime,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                color = TvColors.OnSurface,
+                color = pillSelectedText,
             )
         }
     }
@@ -135,7 +202,11 @@ private fun NavPill(
     icon: ImageVector,
     label: String,
     selected: Boolean,
-    accent: DynamicAccentTokens,
+    selectedBg: Color,
+    selectedTextColor: Color,
+    idleTextColor: Color,
+    focusFillColor: Color,
+    focusTextColor: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -151,11 +222,11 @@ private fun NavPill(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "pillFill",
     )
-    val idle = if (selected) accent.buttonContainer.copy(alpha = 0.22f) else Color.Transparent
+    val idle = if (selected) selectedBg else Color.Transparent
     val contentColor = when {
-        focused -> TvColors.Background
-        selected -> TvColors.OnSurface
-        else -> TvColors.OnSurfaceVariant
+        focused -> focusTextColor
+        selected -> selectedTextColor
+        else -> idleTextColor
     }
     Row(
         modifier = modifier
@@ -166,7 +237,7 @@ private fun NavPill(
             .clip(CircleShape)
             .drawBehind {
                 drawRect(idle)
-                drawRect(TvColors.OnSurface.copy(alpha = fill.value))
+                drawRect(focusFillColor.copy(alpha = fill.value))
             }
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
@@ -215,7 +286,7 @@ private fun VpnActiveBadge() {
 }
 
 @Composable
-private fun NetworkIndicator(network: NetworkState) {
+private fun NetworkIndicator(network: NetworkState, tint: Color = TvColors.OnSurfaceVariant) {
     val (icon, desc) = when (network) {
         is NetworkState.Ethernet -> Icons.Rounded.Lan to stringResource(R.string.network_ethernet)
         is NetworkState.Disconnected -> Icons.Rounded.SignalWifiOff to stringResource(R.string.network_disconnected)
@@ -227,5 +298,5 @@ private fun NetworkIndicator(network: NetworkState) {
             else -> Icons.Rounded.SignalWifi4Bar
         } to stringResource(R.string.network_wifi)
     }
-    Icon(icon, contentDescription = desc, tint = TvColors.OnSurfaceVariant, modifier = Modifier.size(18.dp))
+    Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(18.dp))
 }

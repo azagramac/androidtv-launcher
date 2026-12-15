@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         container.isHomeVisible = true
         container.apps.setUiVisible(true)
         container.previews.setUiVisible(true)
+        viewModel.setForeground(true)
     }
 
     override fun onResume() {
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         TvDiagLog.lifecycle("onStop")
+        viewModel.setForeground(false)
         container.isHomeVisible = false
         container.apps.setUiVisible(false)
         container.previews.setUiVisible(false)

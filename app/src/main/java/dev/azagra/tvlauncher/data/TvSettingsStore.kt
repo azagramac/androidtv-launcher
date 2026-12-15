@@ -14,6 +14,7 @@ private val Context.tvStore: DataStore<Preferences> by preferencesDataStore("tv_
 
 private object Keys {
     val style = stringPreferencesKey("icon_style")
+    val appsThemeMode = stringPreferencesKey("apps_theme_mode")
     val preview = booleanPreferencesKey("show_preview")
     val nonTv = booleanPreferencesKey("show_non_tv")
     val pinned = stringPreferencesKey("pinned")
@@ -33,6 +34,9 @@ class TvSettingsStore(context: Context) {
             iconStyle = p[Keys.style]
                 ?.let { runCatching { IconContainerStyle.valueOf(it) }.getOrNull() }
                 ?: IconContainerStyle.ROUNDED_22,
+            appsThemeMode = p[Keys.appsThemeMode]
+                ?.let { runCatching { AppsThemeMode.valueOf(it) }.getOrNull() }
+                ?: AppsThemeMode.AUTO,
             showContentPreview = p[Keys.preview] ?: true,
             showNonTvApps = p[Keys.nonTv] ?: false,
             pinnedPackages = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList(),
@@ -45,6 +49,9 @@ class TvSettingsStore(context: Context) {
 
     suspend fun setIconStyle(style: IconContainerStyle) = store.edit {
         if (it[Keys.style] != style.name) it[Keys.style] = style.name
+    }
+    suspend fun setAppsThemeMode(mode: AppsThemeMode) = store.edit {
+        if (it[Keys.appsThemeMode] != mode.name) it[Keys.appsThemeMode] = mode.name
     }
     suspend fun setShowContentPreview(v: Boolean) = store.edit {
         if (it[Keys.preview] != v) it[Keys.preview] = v
@@ -90,13 +97,15 @@ class TvSettingsStore(context: Context) {
     }
 
     suspend fun restore(s: TvLauncherSettings) = store.edit {
-        it[Keys.style] = s.iconStyle.name
-        it[Keys.preview] = s.showContentPreview
-        it[Keys.nonTv] = s.showNonTvApps
-        it[Keys.pinned] = s.pinnedPackages.joinToString(SEP)
-        it[Keys.jellyfinUrl] = s.jellyfinUrl
-        it[Keys.jellyfinApiKey] = s.jellyfinApiKey
-        it[Keys.jellyfinUserId] = s.jellyfinUserId
-        it[Keys.tmdbApiKey] = s.tmdbApiKey
+        if (it[Keys.style] != s.iconStyle.name) it[Keys.style] = s.iconStyle.name
+        if (it[Keys.appsThemeMode] != s.appsThemeMode.name) it[Keys.appsThemeMode] = s.appsThemeMode.name
+        if (it[Keys.preview] != s.showContentPreview) it[Keys.preview] = s.showContentPreview
+        if (it[Keys.nonTv] != s.showNonTvApps) it[Keys.nonTv] = s.showNonTvApps
+        val joinedPinned = s.pinnedPackages.joinToString(SEP)
+        if (it[Keys.pinned] != joinedPinned) it[Keys.pinned] = joinedPinned
+        if (it[Keys.jellyfinUrl] != s.jellyfinUrl) it[Keys.jellyfinUrl] = s.jellyfinUrl
+        if (it[Keys.jellyfinApiKey] != s.jellyfinApiKey) it[Keys.jellyfinApiKey] = s.jellyfinApiKey
+        if (it[Keys.jellyfinUserId] != s.jellyfinUserId) it[Keys.jellyfinUserId] = s.jellyfinUserId
+        if (it[Keys.tmdbApiKey] != s.tmdbApiKey) it[Keys.tmdbApiKey] = s.tmdbApiKey
     }
 }

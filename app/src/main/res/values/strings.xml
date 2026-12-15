@@ -60,4 +60,9 @@
     <string name="action_save">Save</string>
     <string name="action_clear">Clear</string>
     <string name="action_cancel">Cancel</string>
+    <string name="settings_apps_theme">Apps view theme</string>
+    <string name="settings_apps_theme_sub_auto">Sunrise / sunset schedule</string>
+    <string name="theme_mode_auto">Auto</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_mode_light">Light</string>
 </resources>

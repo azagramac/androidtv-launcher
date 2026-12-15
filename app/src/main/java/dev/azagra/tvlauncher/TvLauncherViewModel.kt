@@ -12,6 +12,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.bitmapConfig
 import dev.azagra.tvlauncher.data.AppHomePreviewState
+import dev.azagra.tvlauncher.data.AppsThemeMode
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.NavTab
@@ -23,6 +24,8 @@ import dev.azagra.tvlauncher.data.TvLauncherSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -92,6 +95,8 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         LocalState(developerOptionsAvailable = appsRepo.isDeveloperOptionsAvailable()),
     )
     private val focusedPackage = MutableStateFlow<String?>(null)
+    private val isForeground = MutableStateFlow(false)
+    private val inFlightRefreshes: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val _accentColor = MutableStateFlow(TvLauncherUiState.DEFAULT_ACCENT)
     val accentColor: StateFlow<Int> = _accentColor.asStateFlow()
@@ -175,13 +180,17 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     supervisorScope {
                         if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
                             launch {
+                                val pkg = "org.jellyfin.androidtv"
                                 val items = previews.load(
-                                    packageName = "org.jellyfin.androidtv",
+                                    packageName = pkg,
                                     jellyfinUrl = s.jellyfinUrl,
                                     jellyfinApiKey = s.jellyfinApiKey,
                                     jellyfinUserId = s.jellyfinUserId,
                                 )
                                 prewarmCardThumbnails(items)
+                                if (previews.isRamCacheExpired(pkg, s.jellyfinUrl, s.jellyfinUserId)) {
+                                    refreshSinglePackageInBackground(pkg, s)
+                                }
                             }
                         }
                         if (tmdbKey.isNotBlank()) {
@@ -189,11 +198,29 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                                 launch {
                                     val items = previews.load(pkg, tmdbApiKey = tmdbKey)
                                     prewarmCardThumbnails(items)
+                                    if (previews.isRamCacheExpired(pkg, tmdbApiKey = tmdbKey)) {
+                                        refreshSinglePackageInBackground(pkg, s)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+        }
+
+        // Ticker ligero de 6 horas activo ÚNICAMENTE en primer plano (0 despertares en reposo, 0 escrituras NAND).
+        viewModelScope.launch(SupervisorJob()) {
+            isForeground.flatMapLatest { fg ->
+                flow {
+                    if (!fg) return@flow
+                    while (true) {
+                        delay(CATALOG_EXPIRY_CHECK_INTERVAL_MS)
+                        emit(Unit)
+                    }
+                }
+            }.collect {
+                refreshExpiredCatalogsAsync()
+            }
         }
 
         // Carga asíncrona SOLO cuando la app enfocada aún NO está en caché RAM (miss en frío)
@@ -305,6 +332,66 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /**
+     * Marca si el launcher está visible en primer plano (`ON_START` / `ON_STOP`):
+     * al volver a primer plano verifica sin bloqueo si algún catálogo en RAM ha superado las 6 h.
+     */
+    fun setForeground(active: Boolean) {
+        val wasActive = isForeground.value
+        isForeground.value = active
+        if (active && !wasActive) {
+            refreshExpiredCatalogsAsync()
+        }
+    }
+
+    private fun refreshExpiredCatalogsAsync() {
+        val s = state.value.settings
+        if (!s.showContentPreview) return
+        val tmdbKey = effectiveTmdbKey(s)
+        val installedPkgs = appsRepo.apps.value.map { it.packageName }
+        val candidates = ArrayList<String>()
+        if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
+            candidates += "org.jellyfin.androidtv"
+        }
+        if (tmdbKey.isNotBlank()) {
+            val supportedTmdb = previews.tmdbSupportedPackages()
+            (s.pinnedPackages + installedPkgs)
+                .distinct()
+                .filterTo(candidates) { it in supportedTmdb }
+        }
+        for (pkg in candidates) {
+            if (previews.isRamCacheExpired(pkg, s.jellyfinUrl, s.jellyfinUserId, tmdbKey)) {
+                refreshSinglePackageInBackground(pkg, s)
+            }
+        }
+    }
+
+    private fun refreshSinglePackageInBackground(pkg: String, s: TvLauncherSettings) {
+        if (!inFlightRefreshes.add(pkg)) return
+        viewModelScope.launch {
+            try {
+                val tmdbKey = effectiveTmdbKey(s)
+                val fresh = previews.refreshInBackground(
+                    packageName = pkg,
+                    jellyfinUrl = s.jellyfinUrl,
+                    jellyfinApiKey = s.jellyfinApiKey,
+                    jellyfinUserId = s.jellyfinUserId,
+                    tmdbApiKey = tmdbKey,
+                )
+                if (!fresh.isNullOrEmpty()) {
+                    prewarmCardThumbnails(fresh)
+                    if (focusedPackage.value == pkg && state.value.settings.showContentPreview) {
+                        val app = appsRepo.apps.value.firstOrNull { it.packageName == pkg }
+                        val next = buildPreviewStateSync(pkg, app?.label ?: pkg, app, fresh)
+                        _previewState.update { it.copy(preview = next, focusedBackdrop = null) }
+                    }
+                }
+            } finally {
+                inFlightRefreshes.remove(pkg)
+            }
+        }
+    }
+
     // --- Navegación / foco ---
     fun selectTab(tab: NavTab) {
         val devAvail = if (tab == NavTab.SETTINGS) appsRepo.isDeveloperOptionsAvailable() else local.value.developerOptionsAvailable
@@ -358,6 +445,9 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 if (changed) {
                     TvDiagLog.focus("previewSyncHit", "pkg=${app.packageName} items=${cached.size}")
                 }
+            }
+            if (previews.isRamCacheExpired(app.packageName, settings.jellyfinUrl, settings.jellyfinUserId, effectiveTmdbKey(settings))) {
+                refreshSinglePackageInBackground(app.packageName, settings)
             }
         } else if (_previewState.value.focusedBackdrop != null) {
             _previewState.update { it.copy(focusedBackdrop = null) }
@@ -440,6 +530,13 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { settingsStore.setIconStyle(next) }
     }
 
+    fun cycleAppsThemeMode() {
+        val values = AppsThemeMode.entries
+        val next = values[(state.value.settings.appsThemeMode.ordinal + 1) % values.size]
+        TvDiagLog.settings("cycleAppsThemeMode", "next=$next")
+        viewModelScope.launch { settingsStore.setAppsThemeMode(next) }
+    }
+
     fun setShowContentPreview(v: Boolean) {
         TvDiagLog.settings("setShowContentPreview", "value=$v")
         viewModelScope.launch { settingsStore.setShowContentPreview(v) }
@@ -496,5 +593,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     private companion object {
         const val COLD_FETCH_DEBOUNCE_MS = 80L
+        const val CATALOG_EXPIRY_CHECK_INTERVAL_MS = 15 * 60 * 1000L // 15 min solo en primer plano
     }
 }

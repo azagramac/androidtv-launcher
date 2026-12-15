@@ -17,15 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
@@ -54,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.azagra.tvlauncher.R
+import dev.azagra.tvlauncher.data.AppsThemeMode
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.NetworkState
@@ -79,6 +83,7 @@ fun SettingsDrawer(
     onAllApps: () -> Unit,
     onSystem: () -> Unit,
     onDeveloperOptions: () -> Unit,
+    onCycleAppsTheme: () -> Unit,
     onCycleIconStyle: () -> Unit,
     onShowPreview: (Boolean) -> Unit,
     onShowNonTv: (Boolean) -> Unit,
@@ -119,6 +124,23 @@ fun SettingsDrawer(
         IconContainerStyle.ROUNDED_22 -> stringResource(R.string.style_rounded)
         IconContainerStyle.SQUIRCLE_28 -> stringResource(R.string.style_squircle)
         IconContainerStyle.CLASSIC_16 -> stringResource(R.string.style_classic)
+    }
+    val (appsThemeIcon, appsThemeLabel, appsThemeSubtitle) = when (settings.appsThemeMode) {
+        AppsThemeMode.AUTO -> Triple(
+            Icons.Rounded.BrightnessAuto,
+            stringResource(R.string.theme_mode_auto),
+            stringResource(R.string.settings_apps_theme_sub_auto),
+        )
+        AppsThemeMode.DARK -> Triple(
+            Icons.Rounded.DarkMode,
+            stringResource(R.string.theme_mode_dark),
+            null,
+        )
+        AppsThemeMode.LIGHT -> Triple(
+            Icons.Rounded.LightMode,
+            stringResource(R.string.theme_mode_light),
+            null,
+        )
     }
 
     val jellyfinConfigured = settings.jellyfinUrl.isNotBlank() && settings.jellyfinApiKey.isNotBlank()
@@ -220,6 +242,15 @@ fun SettingsDrawer(
             style = MaterialTheme.typography.labelLarge,
             color = TvColors.OnSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+        )
+        ActionRow(
+            icon = appsThemeIcon,
+            text = stringResource(R.string.settings_apps_theme),
+            subtitle = appsThemeSubtitle,
+            onClick = onCycleAppsTheme,
+            selected = settings.appsThemeMode != AppsThemeMode.AUTO,
+            trailing = appsThemeLabel,
+            accentColor = accentColor,
         )
         ActionRow(
             icon = Icons.Rounded.Palette,

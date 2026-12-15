@@ -60,4 +60,9 @@
     <string name="action_save">保存</string>
     <string name="action_clear">清除</string>
     <string name="action_cancel">取消</string>
+    <string name="settings_apps_theme">应用页主题</string>
+    <string name="settings_apps_theme_sub_auto">按日出 / 日落自动切换</string>
+    <string name="theme_mode_auto">自动</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_mode_light">浅色</string>
 </resources>

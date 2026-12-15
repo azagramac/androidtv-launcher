@@ -61,46 +61,28 @@ class TmdbCatalogRepository(context: Context) {
         return memoryCache.get("${spec.providerId}|${key.hashCode()}")
     }
 
-    suspend fun load(packageName: String, apiKey: String): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
-        val spec = PROVIDERS[packageName] ?: return@withContext emptyList()
+    /**
+     * Carga inicial con datos + edad en disco (`ageMs = 0` si vino directo de red).
+     */
+    suspend fun loadWithAge(packageName: String, apiKey: String): Pair<List<PreviewMediaItem>, Long> = withContext(Dispatchers.IO) {
+        val spec = PROVIDERS[packageName] ?: return@withContext emptyList<PreviewMediaItem>() to 0L
         val key = apiKey.trim()
-        if (key.isBlank()) return@withContext emptyList()
+        if (key.isBlank()) return@withContext emptyList<PreviewMediaItem>() to 0L
 
         val memKey = "${spec.providerId}|${key.hashCode()}"
-        memoryCache.get(memKey)?.let { return@withContext it }
+        memoryCache.get(memKey)?.let { return@withContext it to 0L }
 
-        val fromDisk = readDiskCache(spec.providerId, packageName)
+        val fromDisk = readDiskCacheWithAge(spec.providerId, packageName)
         if (fromDisk != null) {
-            memoryCache.put(memKey, fromDisk)
+            memoryCache.put(memKey, fromDisk.first)
             return@withContext fromDisk
         }
 
         val now = SystemClock.elapsedRealtime()
         val cooldown = negativeCooldownUntil[spec.providerId] ?: 0L
-        if (now < cooldown) return@withContext emptyList()
+        if (now < cooldown) return@withContext emptyList<PreviewMediaItem>() to 0L
 
-        val merged = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-            coroutineScope {
-                val tvDeferred = async { fetchDiscover(packageName, spec.providerId, key, isTv = true) }
-                val movieDeferred = async { fetchDiscover(packageName, spec.providerId, key, isTv = false) }
-                val tvItems = tvDeferred.await()
-                val movieItems = movieDeferred.await()
-
-                val seenTitles = HashSet<String>()
-                val out = ArrayList<PreviewMediaItem>(MAX_ITEMS)
-                val maxLen = maxOf(tvItems.size, movieItems.size)
-                for (i in 0 until maxLen) {
-                    if (i < tvItems.size && out.size < MAX_ITEMS && seenTitles.add(tvItems[i].title.lowercase())) {
-                        out += tvItems[i]
-                    }
-                    if (i < movieItems.size && out.size < MAX_ITEMS && seenTitles.add(movieItems[i].title.lowercase())) {
-                        out += movieItems[i]
-                    }
-                }
-                out
-            }
-        }.orEmpty()
-
+        val merged = fetchMergedCatalog(packageName, spec.providerId, key)
         TvDiagLog.action("tmdbLoad", "pkg=$packageName provider=${spec.providerId} count=${merged.size}")
         if (merged.isNotEmpty()) {
             negativeCooldownUntil.remove(spec.providerId)
@@ -109,8 +91,57 @@ class TmdbCatalogRepository(context: Context) {
         } else {
             negativeCooldownUntil[spec.providerId] = SystemClock.elapsedRealtime() + NEGATIVE_COOLDOWN_MS
         }
-        merged
+        merged to 0L
     }
+
+    suspend fun load(packageName: String, apiKey: String): List<PreviewMediaItem> =
+        loadWithAge(packageName, apiKey).first
+
+    /**
+     * Refresco periódico en RAM (cada 6 h): consulta la red en segundo plano sin escribir en NAND
+     * y sin expulsar la caché previa hasta tener la nueva lista lista.
+     */
+    suspend fun refreshMemoryOnly(packageName: String, apiKey: String): List<PreviewMediaItem>? = withContext(Dispatchers.IO) {
+        val spec = PROVIDERS[packageName] ?: return@withContext null
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext null
+
+        val merged = fetchMergedCatalog(packageName, spec.providerId, key)
+        if (merged.isNotEmpty()) {
+            val memKey = "${spec.providerId}|${key.hashCode()}"
+            negativeCooldownUntil.remove(spec.providerId)
+            memoryCache.put(memKey, merged)
+            merged
+        } else {
+            null
+        }
+    }
+
+    private suspend fun fetchMergedCatalog(
+        packageName: String,
+        providerId: String,
+        key: String,
+    ): List<PreviewMediaItem> = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+        coroutineScope {
+            val tvDeferred = async { fetchDiscover(packageName, providerId, key, isTv = true) }
+            val movieDeferred = async { fetchDiscover(packageName, providerId, key, isTv = false) }
+            val tvItems = tvDeferred.await()
+            val movieItems = movieDeferred.await()
+
+            val seenTitles = HashSet<String>()
+            val out = ArrayList<PreviewMediaItem>(MAX_ITEMS)
+            val maxLen = maxOf(tvItems.size, movieItems.size)
+            for (i in 0 until maxLen) {
+                if (i < tvItems.size && out.size < MAX_ITEMS && seenTitles.add(tvItems[i].title.lowercase())) {
+                    out += tvItems[i]
+                }
+                if (i < movieItems.size && out.size < MAX_ITEMS && seenTitles.add(movieItems[i].title.lowercase())) {
+                    out += movieItems[i]
+                }
+            }
+            out
+        }
+    }.orEmpty()
 
     private suspend fun fetchDiscover(
         packageName: String,
@@ -202,12 +233,13 @@ class TmdbCatalogRepository(context: Context) {
 
     private fun cacheFile(providerId: String): File = File(cacheDir, "tmdb_provider_${providerId}_cache.json")
 
-    private fun readDiskCache(providerId: String, packageName: String): List<PreviewMediaItem>? = runCatching {
+    private fun readDiskCacheWithAge(providerId: String, packageName: String): Pair<List<PreviewMediaItem>, Long>? = runCatching {
         val f = cacheFile(providerId)
         if (!f.exists()) return null
         val root = JSONObject(f.readText())
         val ts = root.optLong("ts", 0L)
-        if (System.currentTimeMillis() - ts > CACHE_TTL_MS) return null
+        val ageMs = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
+        if (ageMs > CACHE_TTL_MS) return null
         val arr = root.optJSONArray("items") ?: return null
         lastPersistedPayload[providerId] = arr.toString()
         val out = ArrayList<PreviewMediaItem>(arr.length())
@@ -229,7 +261,7 @@ class TmdbCatalogRepository(context: Context) {
                 playbackProgress = null,
             )
         }
-        out.takeIf { it.isNotEmpty() }
+        out.takeIf { it.isNotEmpty() }?.let { it to ageMs }
     }.getOrNull()
 
     /** Escribe en NAND únicamente si el catálogo ha cambiado respecto al archivo persistido. */
