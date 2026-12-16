@@ -54,19 +54,28 @@ class TvPreviewRepository(context: Context) {
     )
     val invalidations: SharedFlow<Unit> = _invalidations
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var observer: ContentObserver? = null
+    private val pendingInvalidationRunnable = Runnable {
+        cache.evictAll()
+        ramLoadedAtElapsedMs.clear()
+        refreshBackoffUntilElapsedMs.clear()
+        _invalidations.tryEmit(Unit)
+    }
+
+    private fun scheduleDebouncedInvalidation() {
+        mainHandler.removeCallbacks(pendingInvalidationRunnable)
+        mainHandler.postDelayed(pendingInvalidationRunnable, OBSERVER_DEBOUNCE_MS)
+    }
 
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (observer != null) return
             // El usuario puede haber cambiado el ajuste dentro de Jellyfin mientras no observábamos.
             onTvListingsChanged()
-            val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            val o = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    cache.evictAll()
-                    ramLoadedAtElapsedMs.clear()
-                    refreshBackoffUntilElapsedMs.clear()
-                    _invalidations.tryEmit(Unit)
+                    scheduleDebouncedInvalidation()
                 }
             }
             runCatching {
@@ -76,6 +85,7 @@ class TvPreviewRepository(context: Context) {
             }
             observer = o
         } else {
+            mainHandler.removeCallbacks(pendingInvalidationRunnable)
             observer?.let { runCatching { resolver.unregisterContentObserver(it) } }
             observer = null
         }
@@ -88,6 +98,7 @@ class TvPreviewRepository(context: Context) {
 
     /** Descarta lo leído del TvProvider (permiso concedido o vuelta al launcher). */
     fun onTvListingsChanged() {
+        mainHandler.removeCallbacks(pendingInvalidationRunnable)
         tvProviderDenied = false
         cache.evictAll()
         ramLoadedAtElapsedMs.clear()
@@ -96,6 +107,7 @@ class TvPreviewRepository(context: Context) {
     }
 
     fun invalidateTmdb() {
+        mainHandler.removeCallbacks(pendingInvalidationRunnable)
         tmdb.clearCache()
         cache.evictAll()
         ramLoadedAtElapsedMs.clear()
@@ -200,9 +212,11 @@ class TvPreviewRepository(context: Context) {
             } else {
                 runCatching {
                     if (isJellyfinPackage(packageName)) {
-                        // Jellyfin puede dejar canales antiguos vacíos; leemos los programas vigentes
-                        // filtrando por tipo multimedia sin depender del nombre de recurso del canal.
-                        queryPreview(packageName, MAX_ITEMS, jellyfinLatest = true)
+                        val watchNext = queryWatchNext(packageName)
+                        val latest = queryPreview(packageName, MAX_ITEMS, jellyfinLatest = true)
+                        (watchNext + latest)
+                            .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
+                            .take(MAX_ITEMS)
                     } else {
                         val watchNext = queryWatchNext(packageName)
                         watchNext + queryPreview(packageName, MAX_ITEMS - watchNext.size)
@@ -285,7 +299,10 @@ class TvPreviewRepository(context: Context) {
             channelIds.toHashSet()
         }
 
-        return queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
+        var rawCount = 0
+        var matchedTypeCount = 0
+        val result = queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
+            rawCount++
             // En novedades de Jellyfin solo pasan películas y series: nunca música ni bibliotecas.
             val typeAllowed = !jellyfinLatest ||
                 intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1) in setOf(
@@ -295,6 +312,7 @@ class TvPreviewRepository(context: Context) {
             if (typeAllowed && (wantedChannelIds == null ||
                     longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wantedChannelIds)
             ) {
+                matchedTypeCount++
                 Triple(
                     intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
                     longOrDefault(BaseColumns._ID, 0L),
@@ -308,6 +326,14 @@ class TvPreviewRepository(context: Context) {
             .map { it.third }
             .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
             .take(limit)
+
+        if (jellyfinLatest) {
+            TvDiagLog.action(
+                "jellyfinScan",
+                "pkg=$pkg raw=$rawCount matchedType=$matchedTypeCount final=${result.size}",
+            )
+        }
+        return result
     }
 
     private fun Cursor.toPreviewItem(pkg: String, prefix: String): PreviewMediaItem {
@@ -317,7 +343,7 @@ class TvPreviewRepository(context: Context) {
             // La sinopsis es muy larga para la tarjeta: solo el año.
             stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE)?.take(4).orEmpty()
         } else {
-            stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
+            stringOrNull(TvContractCompat.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
         }
         val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI)?.takeIf { it.isNotBlank() }
         val thumbnail = stringOrNull(TvContract.Programs.COLUMN_THUMBNAIL_URI)?.takeIf { it.isNotBlank() }
@@ -415,6 +441,7 @@ class TvPreviewRepository(context: Context) {
 
         const val RAM_CATALOG_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas de TTL por packageName en RAM
         private const val REFRESH_RETRY_BACKOFF_MS = 15 * 60 * 1000L // 15 min si falla un refresco periódico
+        private const val OBSERVER_DEBOUNCE_MS = 250L
         private const val MAX_ITEMS = 12
         private const val JELLYFIN_PKG = "org.jellyfin.androidtv"
         private const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
