@@ -306,7 +306,7 @@ class TvPreviewRepository(context: Context) {
         }.filterNotNull()
             .sortedWith(compareByDescending<Triple<Int, Long, PreviewMediaItem>> { it.first }.thenBy { it.second })
             .map { it.third }
-            .distinctBy { it.launchUri.ifBlank { it.id } }
+            .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
             .take(limit)
     }
 
