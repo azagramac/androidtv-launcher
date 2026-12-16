@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.compose.runtime.derivedStateOf
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.LruCache
@@ -178,7 +180,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
         }
     }
 
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(w, h)
     bmp.setPixels(pixels, 0, w, 0, 0, w, h)
     val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
     val out = if (hw != null) {
@@ -550,7 +552,9 @@ fun AppDock(
                     }
                 }
                 val isMoving = app.packageName == movingPackage
-                val firstVisibleIdx = listState.firstVisibleItemIndex
+                val firstVisibleIdx by remember(listState) {
+                    derivedStateOf { listState.firstVisibleItemIndex }
+                }
                 val attachDockFocus = if (lastFocusedKey != null && apps.any { it.key == lastFocusedKey }) {
                     app.key == lastFocusedKey
                 } else {
@@ -688,10 +692,13 @@ fun AppGrid(
                 }
                 val (primary, secondary) = colorCache[app.packageName]
                     ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
+                val firstGridIdx by remember(gridState) {
+                    derivedStateOf { gridState.firstVisibleItemIndex }
+                }
                 val attachFirst = if (focusController.lastFocusedKey != null) {
                     app.key == focusController.lastFocusedKey
                 } else {
-                    index == gridState.firstVisibleItemIndex
+                    index == firstGridIdx
                 }
                 AppDockCard(
                     app = app,

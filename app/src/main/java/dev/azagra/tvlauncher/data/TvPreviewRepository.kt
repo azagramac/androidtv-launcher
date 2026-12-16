@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher.data
 
+import androidx.core.net.toUri
+import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ContentResolver
 import android.content.Context
@@ -303,6 +305,8 @@ class TvPreviewRepository(context: Context) {
             .map { it.third }
     }
 
+    // Son recursos de otra app: no hay R en compilación, solo se pueden buscar por nombre.
+    @SuppressLint("DiscouragedApi")
     private fun jellyfinString(pkg: String, resName: String): String? = runCatching {
         val res = appContext.packageManager.getResourcesForApplication(pkg)
         val id = res.getIdentifier(resName, "string", pkg)
@@ -313,9 +317,8 @@ class TvPreviewRepository(context: Context) {
         val id = longOrDefault(BaseColumns._ID, 0L)
         val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
         val subtitle = if (isJellyfinPackage(pkg)) {
-            // La sinopsis es muy larga para la tarjeta: título del episodio o año.
-            stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_EPISODE_TITLE)
-                ?: stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE)?.take(4).orEmpty()
+            // La sinopsis es muy larga para la tarjeta: solo el año.
+            stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE)?.take(4).orEmpty()
         } else {
             stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
         }
@@ -331,7 +334,7 @@ class TvPreviewRepository(context: Context) {
             subtitle = subtitle,
             backdropUrl = thumbnail ?: poster.orEmpty(),
             posterUrl = poster ?: thumbnail,
-            deepLinkUri = intentUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
+            deepLinkUri = intentUri?.let { runCatching { it.toUri() }.getOrNull() },
             playbackProgress = progress(pos, dur),
         )
     }

@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.core.graphics.withSave
+import androidx.core.graphics.createBitmap
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -98,8 +100,8 @@ private sealed interface WallpaperTarget {
 fun AmbientWallpaperLayer(
     previewStateFlow: StateFlow<PreviewUiState>,
     accentColorFlow: StateFlow<Int>,
-    isPanActive: Boolean = true,
     modifier: Modifier = Modifier,
+    isPanActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val previewState by previewStateFlow.collectAsStateWithLifecycle()
@@ -236,7 +238,7 @@ fun AmbientWallpaperLayer(
 private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pair<ImageBitmap, Boolean>? =
     withContext(Dispatchers.Default) {
         runCatching {
-            val out = Bitmap.createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
+            val out = createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
             val canvas = Canvas(out)
             canvas.drawColor(WALLPAPER_BASE_INT)
 
@@ -320,32 +322,32 @@ private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUr
     val loaded = uniqueUrls.mapNotNull { bitmaps[it] }
     if (loaded.isEmpty()) return false
 
-    canvas.save()
-    val areaLeft = BAKE_W * 0.16f
-    val areaWidth = BAKE_W * 0.84f
-    val areaHeight = BAKE_H * 0.88f
-    val pivotX = areaLeft + areaWidth / 2f
-    val pivotY = areaHeight / 2f
-    canvas.translate(pivotX, pivotY)
-    canvas.rotate(-14f)
-    canvas.scale(1.25f, 1.25f)
-    canvas.translate(-pivotX, -pivotY)
+    canvas.withSave {
+        val areaLeft = BAKE_W * 0.16f
+        val areaWidth = BAKE_W * 0.84f
+        val areaHeight = BAKE_H * 0.88f
+        val pivotX = areaLeft + areaWidth / 2f
+        val pivotY = areaHeight / 2f
+        canvas.translate(pivotX, pivotY)
+        canvas.rotate(-14f)
+        canvas.scale(1.25f, 1.25f)
+        canvas.translate(-pivotX, -pivotY)
 
-    val gap = 12f
-    val cols = 6
-    val rows = 2
-    val tileW = (areaWidth - gap * (cols - 1)) / cols
-    val tileH = tileW * 1.5f
-    val alphaInt = (255 * 0.31f).toInt()
-    for (r in 0 until rows) {
-        for (c in 0 until cols) {
-            val bmp = loaded[(r * cols + c) % loaded.size]
-            val x = areaLeft + c * (tileW + gap)
-            val y = r * (tileH + gap)
-            drawCenterCrop(canvas, bmp, RectF(x, y, x + tileW, y + tileH), alphaInt)
+        val gap = 12f
+        val cols = 6
+        val rows = 2
+        val tileW = (areaWidth - gap * (cols - 1)) / cols
+        val tileH = tileW * 1.5f
+        val alphaInt = (255 * 0.31f).toInt()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val bmp = loaded[(r * cols + c) % loaded.size]
+                val x = areaLeft + c * (tileW + gap)
+                val y = r * (tileH + gap)
+                drawCenterCrop(canvas, bmp, RectF(x, y, x + tileW, y + tileH), alphaInt)
+            }
         }
     }
-    canvas.restore()
     return true
 }
 
