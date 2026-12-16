@@ -301,11 +301,12 @@ class TvPreviewRepository(context: Context) {
 
         var rawCount = 0
         var matchedTypeCount = 0
-        val result = queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
+        val candidates = queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
             rawCount++
+            val programType = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1)
             // En novedades de Jellyfin solo pasan películas y series: nunca música ni bibliotecas.
             val typeAllowed = !jellyfinLatest ||
-                intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1) in setOf(
+                programType in setOf(
                     TvContractCompat.PreviewPrograms.TYPE_MOVIE,
                     TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
                 )
@@ -313,17 +314,37 @@ class TvPreviewRepository(context: Context) {
                     longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wantedChannelIds)
             ) {
                 matchedTypeCount++
-                Triple(
-                    intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
-                    longOrDefault(BaseColumns._ID, 0L),
-                    toPreviewItem(pkg, prefix = "pr"),
+                val mediaPriority = if (jellyfinLatest && programType == TvContractCompat.PreviewPrograms.TYPE_MOVIE) {
+                    1
+                } else {
+                    0
+                }
+                PreviewCandidate(
+                    mediaPriority = mediaPriority,
+                    weight = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
+                    id = longOrDefault(BaseColumns._ID, 0L),
+                    item = toPreviewItem(pkg, prefix = "pr"),
                 )
             } else {
                 null
             }
         }.filterNotNull()
-            .sortedWith(compareByDescending<Triple<Int, Long, PreviewMediaItem>> { it.first }.thenBy { it.second })
-            .map { it.third }
+
+        val ordered = if (jellyfinLatest) {
+            candidates.sortedWith(
+                compareByDescending<PreviewCandidate> { it.mediaPriority }
+                    .thenByDescending { it.weight }
+                    .thenByDescending { it.id },
+            )
+        } else {
+            candidates.sortedWith(
+                compareByDescending<PreviewCandidate> { it.weight }
+                    .thenBy { it.id },
+            )
+        }
+
+        val result = ordered
+            .map { it.item }
             .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
             .take(limit)
 
@@ -336,10 +357,18 @@ class TvPreviewRepository(context: Context) {
         return result
     }
 
+    private data class PreviewCandidate(
+        val mediaPriority: Int,
+        val weight: Int,
+        val id: Long,
+        val item: PreviewMediaItem,
+    )
+
     private fun Cursor.toPreviewItem(pkg: String, prefix: String): PreviewMediaItem {
         val id = longOrDefault(BaseColumns._ID, 0L)
         val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
         val subtitle = if (isJellyfinPackage(pkg)) {
+            // La sinopsis es muy larga para la tarjeta: solo el año.
             stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE)?.take(4).orEmpty()
         } else {
             stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
