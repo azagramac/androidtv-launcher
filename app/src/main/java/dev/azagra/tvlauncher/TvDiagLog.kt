@@ -16,6 +16,7 @@ object TvDiagLog {
     }
 
     fun key(event: KeyEvent, consumed: Boolean) {
+        if (!Log.isLoggable(TAG, Log.VERBOSE)) return
         val action = when (event.action) {
             KeyEvent.ACTION_DOWN -> "DOWN"
             KeyEvent.ACTION_UP -> "UP"

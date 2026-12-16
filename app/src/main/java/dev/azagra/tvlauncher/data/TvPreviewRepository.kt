@@ -1,7 +1,6 @@
 package dev.azagra.tvlauncher.data
 
 import androidx.core.net.toUri
-import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ContentResolver
 import android.content.Context
@@ -86,7 +85,6 @@ class TvPreviewRepository(context: Context) {
         packageName == JELLYFIN_PKG || packageName == JELLYFIN_DEBUG_PKG
 
     fun tmdbSupportedPackages(): Set<String> = tmdb.supportedPackages()
-
 
     /** Descarta lo leído del TvProvider (permiso concedido o vuelta al launcher). */
     fun onTvListingsChanged() {
@@ -202,8 +200,9 @@ class TvPreviewRepository(context: Context) {
             } else {
                 runCatching {
                     if (isJellyfinPackage(packageName)) {
-                        // Solo novedades: lo que Jellyfin publica con su ajuste activado.
-                        queryPreview(packageName, MAX_ITEMS, latestMediaOnly = true)
+                        // Jellyfin puede dejar canales antiguos vacíos; leemos los programas vigentes
+                        // filtrando por tipo multimedia sin depender del nombre de recurso del canal.
+                        queryPreview(packageName, MAX_ITEMS, jellyfinLatest = true)
                     } else {
                         val watchNext = queryWatchNext(packageName)
                         watchNext + queryPreview(packageName, MAX_ITEMS - watchNext.size)
@@ -268,32 +267,34 @@ class TvPreviewRepository(context: Context) {
                 toPreviewItem(pkg, prefix = "wn")
         }.sortedByDescending { it.first }.take(MAX_ITEMS).map { it.second }
 
-    private fun queryPreview(pkg: String, limit: Int, latestMediaOnly: Boolean = false): List<PreviewMediaItem> {
+    private fun queryPreview(
+        pkg: String,
+        limit: Int,
+        jellyfinLatest: Boolean = false,
+    ): List<PreviewMediaItem> {
         if (limit <= 0) return emptyList()
         // No se exige `browsable`: eso solo indica qué filas muestra el launcher de Google.
-        val channels = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, CHANNEL_PROJECTION, pkg) {
-            longOrDefault(BaseColumns._ID, -1L) to
-                stringOrNull(TvContractCompat.Channels.COLUMN_DISPLAY_NAME)
-        }.sortedBy { it.first }
-        var channelIds = channels.map { it.first }
-        if (latestMediaOnly) {
-            // Se reconoce por el nombre que le pone Jellyfin. Si no coincide (otro idioma por app),
-            // vale el de id más bajo: Jellyfin crea "latest_media" el primero.
-            val name = jellyfinString(pkg, "home_section_latest_media")
-            val match = channels.firstOrNull { it.second == name }
-            channelIds = listOfNotNull(match?.first ?: channelIds.firstOrNull())
+        val wantedChannelIds: Set<Long>? = if (jellyfinLatest) {
+            null
+        } else {
+            val channelIds = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, CHANNEL_PROJECTION, pkg) {
+                longOrDefault(BaseColumns._ID, -1L)
+            }.filter { it >= 0L }
+            TvDiagLog.action("tvChannels", "pkg=$pkg total=${channelIds.size} used=${channelIds.size}")
+            if (channelIds.isEmpty()) return emptyList()
+            channelIds.toHashSet()
         }
-        TvDiagLog.action("tvChannels", "pkg=$pkg total=${channels.size} used=${channelIds.size}")
-        if (channelIds.isEmpty()) return emptyList()
-        val wanted = channelIds.toHashSet()
+
         return queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
             // En novedades de Jellyfin solo pasan películas y series: nunca música ni bibliotecas.
-            val typeAllowed = !latestMediaOnly ||
+            val typeAllowed = !jellyfinLatest ||
                 intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1) in setOf(
                     TvContractCompat.PreviewPrograms.TYPE_MOVIE,
                     TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
                 )
-            if (typeAllowed && longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wanted) {
+            if (typeAllowed && (wantedChannelIds == null ||
+                    longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wantedChannelIds)
+            ) {
                 Triple(
                     intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
                     longOrDefault(BaseColumns._ID, 0L),
@@ -304,17 +305,10 @@ class TvPreviewRepository(context: Context) {
             }
         }.filterNotNull()
             .sortedWith(compareByDescending<Triple<Int, Long, PreviewMediaItem>> { it.first }.thenBy { it.second })
-            .take(limit)
             .map { it.third }
+            .distinctBy { it.launchUri.ifBlank { it.id } }
+            .take(limit)
     }
-
-    // Son recursos de otra app: no hay R en compilación, solo se pueden buscar por nombre.
-    @SuppressLint("DiscouragedApi")
-    private fun jellyfinString(pkg: String, resName: String): String? = runCatching {
-        val res = appContext.packageManager.getResourcesForApplication(pkg)
-        val id = res.getIdentifier(resName, "string", pkg)
-        if (id != 0) res.getString(id) else null
-    }.getOrNull()
 
     private fun Cursor.toPreviewItem(pkg: String, prefix: String): PreviewMediaItem {
         val id = longOrDefault(BaseColumns._ID, 0L)
@@ -409,7 +403,6 @@ class TvPreviewRepository(context: Context) {
         private val CHANNEL_PROJECTION = arrayOf(
             BaseColumns._ID,
             TvContractCompat.Channels.COLUMN_PACKAGE_NAME,
-            TvContractCompat.Channels.COLUMN_DISPLAY_NAME,
         )
         private val PREVIEW_PROJECTION = CARD_COLUMNS + arrayOf(
             TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,

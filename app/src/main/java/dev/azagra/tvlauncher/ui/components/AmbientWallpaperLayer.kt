@@ -62,6 +62,7 @@ private val WallpaperBase = Color(WALLPAPER_BASE_INT)
 private const val TWO_PI = (Math.PI * 2.0).toFloat()
 private const val PAN_CYCLE_SECONDS = 28f
 private const val PAN_OMEGA_RAD_PER_SEC = TWO_PI / PAN_CYCLE_SECONDS
+private const val MIN_PAN_DELTA_RAD = 1e-5f
 
 /**
  * Caché en RAM de fondos ya horneados a 960×540 RGB_565 (copiados a textura HARDWARE):
@@ -179,20 +180,25 @@ fun AmbientWallpaperLayer(
     LaunchedEffect(isPanActive) {
         if (!isPanActive) return@LaunchedEffect
         var lastNanos = 0L
+        val onFrame: (Long) -> Unit = { nowNanos ->
+            if (lastNanos != 0L) {
+                val dtSec = ((nowNanos - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
+                val delta = dtSec * PAN_OMEGA_RAD_PER_SEC
+                if (delta >= MIN_PAN_DELTA_RAD) {
+                    panAngle.floatValue = (panAngle.floatValue + delta) % TWO_PI
+                }
+            }
+            lastNanos = nowNanos
+        }
         while (true) {
-            // Pausa total (0 frames solicitados) mientras se navega con el mando: el paneo solo avanza en reposo.
-            if (!InputActivity.isIdle()) {
+            // Pausa total (0 frames solicitados, sin sondeo periódico) mientras se navega con el mando.
+            val remainingMs = InputActivity.remainingIdleMs()
+            if (remainingMs > 0L) {
                 lastNanos = 0L
-                delay(150)
+                delay(remainingMs)
                 continue
             }
-            withFrameNanos { nowNanos ->
-                if (lastNanos != 0L) {
-                    val dtSec = ((nowNanos - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
-                    panAngle.floatValue = (panAngle.floatValue + dtSec * PAN_OMEGA_RAD_PER_SEC) % TWO_PI
-                }
-                lastNanos = nowNanos
-            }
+            withFrameNanos(onFrame)
         }
     }
 

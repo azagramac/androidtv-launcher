@@ -115,29 +115,39 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
     val hasApps = homeApps.isNotEmpty()
 
-    val navigateToTopBar: () -> Boolean = {
-        runCatching { topBarFocus.requestFocus() }.getOrDefault(false)
+    val navigateToTopBar: () -> Boolean = remember(topBarFocus) {
+        { runCatching { topBarFocus.requestFocus() }.getOrDefault(false) }
     }
 
-    val navigateDockUp: () -> Boolean = {
-        val wentCarousel = state.settings.showContentPreview && carouselController.requestFocus()
-        if (wentCarousel) {
-            TvDiagLog.focus("dockUpToCarousel", "pkg=${carouselController.activePackage}")
-            true
-        } else {
-            val wentTop = navigateToTopBar()
-            TvDiagLog.focus("dockUpToTopBar", "ok=$wentTop")
-            wentTop
+    val navigateDockUp: () -> Boolean = remember(state.settings.showContentPreview, carouselController, navigateToTopBar) {
+        {
+            val wentCarousel = state.settings.showContentPreview && carouselController.requestFocus()
+            if (wentCarousel) {
+                TvDiagLog.focus("dockUpToCarousel", "pkg=${carouselController.activePackage}")
+                true
+            } else {
+                val wentTop = navigateToTopBar()
+                TvDiagLog.focus("dockUpToTopBar", "ok=$wentTop")
+                wentTop
+            }
         }
     }
 
-    val navigateDownFromTopBar: () -> Boolean = {
-        if (isAppsView) {
-            gridController.requestFocus()
-        } else {
-            (state.settings.showContentPreview && carouselController.requestFocus()) ||
+    val navigateDownFromTopBar: () -> Boolean = remember(isAppsView, state.settings.showContentPreview, gridController, carouselController, dockController) {
+        {
+            if (isAppsView) {
+                gridController.requestFocus()
+            } else {
+                (state.settings.showContentPreview && carouselController.requestFocus()) ||
                     dockController.requestFocus()
+            }
         }
+    }
+
+    // Respaldo de liberación de precalentamiento tras el primer frame dibujado.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        viewModel.onFirstFrameDrawn()
     }
 
     // Resolución de focusProperties complementaria (respaldo nativo de Compose).

@@ -22,12 +22,10 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: TvLauncherViewModel by viewModels()
     private lateinit var container: TvLauncherContainer
+    private var firstFocusHandled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (checkSelfPermission(READ_TV_LISTINGS) != PackageManager.PERMISSION_GRANTED) {
-            tvListingsPermission.launch(READ_TV_LISTINGS)
-        }
         TvDiagLog.lifecycle("onCreate", "savedState=${savedInstanceState != null} action=${intent?.action}")
         enableEdgeToEdge()
         configureRefreshRate()
@@ -102,6 +100,13 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         TvDiagLog.lifecycle("onWindowFocusChanged", "hasFocus=$hasFocus")
+        if (hasFocus && !firstFocusHandled) {
+            firstFocusHandled = true
+            viewModel.onFirstFrameDrawn()
+            if (checkSelfPermission(READ_TV_LISTINGS) != PackageManager.PERMISSION_GRANTED) {
+                tvListingsPermission.launch(READ_TV_LISTINGS)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

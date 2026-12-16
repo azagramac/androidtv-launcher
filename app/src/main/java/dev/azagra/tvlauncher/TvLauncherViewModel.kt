@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -96,6 +97,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     )
     private val focusedPackage = MutableStateFlow<String?>(null)
     private val isForeground = MutableStateFlow(false)
+    private val firstFrameReady = MutableStateFlow(false)
     private val inFlightRefreshes: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val _accentColor = MutableStateFlow(TvLauncherUiState.DEFAULT_ACCENT)
@@ -150,10 +152,12 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        // Precalentamiento PARALELO y AISLADO (SupervisorJob): si Jellyfin no tiene NAS,
-        // Prime Video, Disney+ y Netflix cargan igualmente en paralelo sin esperar ni bloquearse.
+        // Precalentamiento PARALELO y AISLADO (SupervisorJob): espera al primer frame para no
+        // competir con el Cold Start; si Jellyfin no tiene NAS, Prime Video, Disney+ y Netflix
+        // cargan igualmente en paralelo sin esperar ni bloquearse.
         // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
         viewModelScope.launch(SupervisorJob()) {
+            firstFrameReady.first { it }
             combine(
                 settingsStore.settings,
                 appsRepo.apps.map { list -> list.map { it.packageName }.toSet() }.distinctUntilChanged(),
@@ -317,13 +321,23 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
+     * Señala que el primer frame ya se ha dibujado para iniciar el precalentamiento en segundo plano
+     * y la comprobación de TTL de 6 horas sin competir con el arranque en frío.
+     */
+    fun onFirstFrameDrawn() {
+        if (firstFrameReady.compareAndSet(false, true) && isForeground.value) {
+            refreshExpiredCatalogsAsync()
+        }
+    }
+
+    /**
      * Marca si el launcher está visible en primer plano (`ON_START` / `ON_STOP`):
      * al volver a primer plano verifica sin bloqueo si algún catálogo en RAM ha superado las 6 h.
      */
     fun setForeground(active: Boolean) {
         val wasActive = isForeground.value
         isForeground.value = active
-        if (active && !wasActive) {
+        if (active && !wasActive && firstFrameReady.value) {
             refreshExpiredCatalogsAsync()
         }
     }
