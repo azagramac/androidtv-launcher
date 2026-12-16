@@ -81,7 +81,7 @@ private sealed interface WallpaperTarget {
         override val cacheKey: String = "bd|$url|$accentInt"
     }
     data class PosterCollage(val packageName: String, val posterUrls: List<String>, override val accentInt: Int) : WallpaperTarget {
-        override val cacheKey: String = "col|$packageName|${posterUrls.size}|$accentInt"
+        override val cacheKey: String = "col|$packageName|${posterUrls.hashCode()}|$accentInt"
     }
     data class BrandFallback(val packageName: String, val banner: ImageBitmap?, override val accentInt: Int) : WallpaperTarget {
         override val cacheKey: String = "br|$packageName|${banner != null}|$accentInt"
@@ -123,7 +123,7 @@ fun AmbientWallpaperLayer(
                 if (preview.usePosterCollageWallpaper) {
                     val urls = preview.items.mapNotNull { it.posterUrl ?: it.backdropUrl.ifBlank { null } }
                     if (urls.isNotEmpty()) {
-                        val key = "${preview.packageName}:${urls.size}"
+                        val key = "${preview.packageName}:${urls.hashCode()}"
                         val shuffled = collageSessionCache.getOrPut(key) { urls.shuffled() }
                         WallpaperTarget.PosterCollage(preview.packageName, shuffled, accentInt)
                     } else {

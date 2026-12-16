@@ -98,9 +98,6 @@ data class TvLauncherSettings(
     /** Orden = orden de visualización en el dock. */
     val pinnedPackages: List<String> = emptyList(),
     /** Configuración opcional del servidor local Jellyfin y clave TMDB para novedades de streaming. */
-    val jellyfinUrl: String = "",
-    val jellyfinApiKey: String = "",
-    val jellyfinUserId: String = "",
     val tmdbApiKey: String = "",
 )
 

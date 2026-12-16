@@ -410,7 +410,6 @@ private fun SettingsDrawerSection(
         onCycleIconStyle = viewModel::cycleIconStyle,
         onShowPreview = viewModel::setShowContentPreview,
         onShowNonTv = viewModel::setShowNonTvApps,
-        onSaveJellyfin = viewModel::saveJellyfinConfig,
         onSaveTmdb = viewModel::saveTmdbApiKey,
         onExport = viewModel::exportBackup,
         onImport = viewModel::importBackup,

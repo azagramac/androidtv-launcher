@@ -24,9 +24,6 @@ object TvBackupManager {
             .put("showContentPreview", s.showContentPreview)
             .put("showNonTvApps", s.showNonTvApps)
             .put("pinned", pinned)
-        if (s.jellyfinUrl.isNotBlank()) json.put("jellyfinUrl", s.jellyfinUrl)
-        if (s.jellyfinApiKey.isNotBlank()) json.put("jellyfinApiKey", s.jellyfinApiKey)
-        if (s.jellyfinUserId.isNotBlank()) json.put("jellyfinUserId", s.jellyfinUserId)
         if (s.tmdbApiKey.isNotBlank()) json.put("tmdbApiKey", s.tmdbApiKey)
         return json.toString(2)
     }
@@ -48,9 +45,6 @@ object TvBackupManager {
             showContentPreview = o.optBoolean("showContentPreview", true),
             showNonTvApps = o.optBoolean("showNonTvApps", false),
             pinnedPackages = pinned,
-            jellyfinUrl = o.optString("jellyfinUrl", ""),
-            jellyfinApiKey = o.optString("jellyfinApiKey", ""),
-            jellyfinUserId = o.optString("jellyfinUserId", ""),
             tmdbApiKey = o.optString("tmdbApiKey", ""),
         )
     }

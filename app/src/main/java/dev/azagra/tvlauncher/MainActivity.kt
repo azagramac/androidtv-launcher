@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher
 
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
@@ -14,6 +16,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.azagra.tvlauncher.ui.TvLauncherRoot
 import dev.azagra.tvlauncher.ui.theme.TvTheme
 
+private const val READ_TV_LISTINGS = "android.permission.READ_TV_LISTINGS"
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: TvLauncherViewModel by viewModels()
@@ -21,6 +25,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (checkSelfPermission(READ_TV_LISTINGS) != PackageManager.PERMISSION_GRANTED) {
+            tvListingsPermission.launch(READ_TV_LISTINGS)
+        }
         TvDiagLog.lifecycle("onCreate", "savedState=${savedInstanceState != null} action=${intent?.action}")
         enableEdgeToEdge()
         configureRefreshRate()
@@ -53,6 +60,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private val tvListingsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) container.previews.onTvListingsChanged()
+        }
 
     override fun onStart() {
         super.onStart()
