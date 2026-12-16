@@ -340,10 +340,9 @@ class TvPreviewRepository(context: Context) {
         val id = longOrDefault(BaseColumns._ID, 0L)
         val title = stringOrNull(TvContract.Programs.COLUMN_TITLE).orEmpty()
         val subtitle = if (isJellyfinPackage(pkg)) {
-            // La sinopsis es muy larga para la tarjeta: solo el año.
             stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE)?.take(4).orEmpty()
         } else {
-            stringOrNull(TvContractCompat.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
+            stringOrNull(TvContract.Programs.COLUMN_SHORT_DESCRIPTION).orEmpty()
         }
         val poster = stringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI)?.takeIf { it.isNotBlank() }
         val thumbnail = stringOrNull(TvContract.Programs.COLUMN_THUMBNAIL_URI)?.takeIf { it.isNotBlank() }
