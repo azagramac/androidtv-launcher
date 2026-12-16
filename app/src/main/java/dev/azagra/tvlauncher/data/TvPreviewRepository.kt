@@ -209,6 +209,7 @@ class TvPreviewRepository(context: Context) {
                         watchNext + queryPreview(packageName, MAX_ITEMS - watchNext.size)
                     }
                 }.onFailure { err ->
+                    TvDiagLog.action("tvProviderError", "pkg=$packageName ${err.javaClass.simpleName}: ${err.message}")
                     if (err is SecurityException) {
                         tvProviderDenied = true
                         TvDiagLog.action("tvProviderDenied", "Android 14 restricts TvProvider; using modular providers")
@@ -251,8 +252,9 @@ class TvPreviewRepository(context: Context) {
             }
 
     /** Sin `selection`: el TvProvider la rechaza a apps de terceros. Se filtra en memoria. */
-    private fun <T> queryOwnedBy(uri: Uri, pkg: String, map: Cursor.() -> T): List<T> =
-        resolver.query(uri, null, null, null, null)?.use { c ->
+    private fun <T> queryOwnedBy(uri: Uri, projection: Array<String>, pkg: String, map: Cursor.() -> T): List<T> =
+        // Con las columnas explícitas: con projection = null algunas TVs fallan (split_id).
+        resolver.query(uri, projection, null, null, null)?.use { c ->
             buildList {
                 while (c.moveToNext()) {
                     if (c.stringOrNull(TvContractCompat.PreviewPrograms.COLUMN_PACKAGE_NAME) == pkg) add(c.map())
@@ -261,7 +263,7 @@ class TvPreviewRepository(context: Context) {
         }.orEmpty()
 
     private fun queryWatchNext(pkg: String): List<PreviewMediaItem> =
-        queryOwnedBy(TvContractCompat.WatchNextPrograms.CONTENT_URI, pkg) {
+        queryOwnedBy(TvContractCompat.WatchNextPrograms.CONTENT_URI, WATCH_NEXT_PROJECTION, pkg) {
             longOrDefault(TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, 0L) to
                 toPreviewItem(pkg, prefix = "wn")
         }.sortedByDescending { it.first }.take(MAX_ITEMS).map { it.second }
@@ -269,7 +271,7 @@ class TvPreviewRepository(context: Context) {
     private fun queryPreview(pkg: String, limit: Int, latestMediaOnly: Boolean = false): List<PreviewMediaItem> {
         if (limit <= 0) return emptyList()
         // No se exige `browsable`: eso solo indica qué filas muestra el launcher de Google.
-        val channels = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, pkg) {
+        val channels = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, CHANNEL_PROJECTION, pkg) {
             longOrDefault(BaseColumns._ID, -1L) to
                 stringOrNull(TvContractCompat.Channels.COLUMN_DISPLAY_NAME)
         }.sortedBy { it.first }
@@ -281,9 +283,10 @@ class TvPreviewRepository(context: Context) {
             val match = channels.firstOrNull { it.second == name }
             channelIds = listOfNotNull(match?.first ?: channelIds.firstOrNull())
         }
+        TvDiagLog.action("tvChannels", "pkg=$pkg total=${channels.size} used=${channelIds.size}")
         if (channelIds.isEmpty()) return emptyList()
         val wanted = channelIds.toHashSet()
-        return queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, pkg) {
+        return queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
             // En novedades de Jellyfin solo pasan películas y series: nunca música ni bibliotecas.
             val typeAllowed = !latestMediaOnly ||
                 intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1) in setOf(
@@ -392,6 +395,31 @@ class TvPreviewRepository(context: Context) {
     }
 
     companion object {
+        private val CARD_COLUMNS = arrayOf(
+            BaseColumns._ID,
+            TvContractCompat.PreviewPrograms.COLUMN_PACKAGE_NAME,
+            TvContract.Programs.COLUMN_TITLE,
+            TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
+            TvContract.Programs.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_THUMBNAIL_URI,
+            TvContractCompat.PreviewPrograms.COLUMN_INTENT_URI,
+            TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+            TvContractCompat.PreviewPrograms.COLUMN_DURATION_MILLIS,
+        )
+        private val CHANNEL_PROJECTION = arrayOf(
+            BaseColumns._ID,
+            TvContractCompat.Channels.COLUMN_PACKAGE_NAME,
+            TvContractCompat.Channels.COLUMN_DISPLAY_NAME,
+        )
+        private val PREVIEW_PROJECTION = CARD_COLUMNS + arrayOf(
+            TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
+            TvContractCompat.PreviewPrograms.COLUMN_TYPE,
+            TvContractCompat.PreviewPrograms.COLUMN_WEIGHT,
+            TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE,
+        )
+        private val WATCH_NEXT_PROJECTION = CARD_COLUMNS +
+            TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
+
         const val RAM_CATALOG_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas de TTL por packageName en RAM
         private const val REFRESH_RETRY_BACKOFF_MS = 15 * 60 * 1000L // 15 min si falla un refresco periódico
         private const val MAX_ITEMS = 12
