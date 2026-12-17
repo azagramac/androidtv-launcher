@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher
 
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
@@ -14,10 +16,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.azagra.tvlauncher.ui.TvLauncherRoot
 import dev.azagra.tvlauncher.ui.theme.TvTheme
 
+private const val READ_TV_LISTINGS = "android.permission.READ_TV_LISTINGS"
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: TvLauncherViewModel by viewModels()
     private lateinit var container: TvLauncherContainer
+    private var firstFocusHandled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +58,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private val tvListingsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) container.previews.onTvListingsChanged()
+        }
 
     override fun onStart() {
         super.onStart()
@@ -90,6 +100,13 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         TvDiagLog.lifecycle("onWindowFocusChanged", "hasFocus=$hasFocus")
+        if (hasFocus && !firstFocusHandled) {
+            firstFocusHandled = true
+            viewModel.onFirstFrameDrawn()
+            if (checkSelfPermission(READ_TV_LISTINGS) != PackageManager.PERMISSION_GRANTED) {
+                tvListingsPermission.launch(READ_TV_LISTINGS)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

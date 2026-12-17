@@ -1,6 +1,7 @@
 package dev.azagra.tvlauncher.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,7 +11,22 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.tvStore: DataStore<Preferences> by preferencesDataStore("tv_launcher_settings")
+/** Borra la URL, el token y el usuario que guardaban versiones anteriores. */
+private val removeJellyfinCredentials = object : DataMigration<Preferences> {
+    private val keys = listOf("jellyfin_url", "jellyfin_api_key", "jellyfin_user_id").map(::stringPreferencesKey)
+
+    override suspend fun shouldMigrate(currentData: Preferences) = keys.any { it in currentData }
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply { keys.forEach { remove(it) } }.toPreferences()
+
+    override suspend fun cleanUp() = Unit
+}
+
+private val Context.tvStore: DataStore<Preferences> by preferencesDataStore(
+    name = "tv_launcher_settings",
+    produceMigrations = { listOf(removeJellyfinCredentials) },
+)
 
 private object Keys {
     val style = stringPreferencesKey("icon_style")
@@ -18,9 +34,6 @@ private object Keys {
     val preview = booleanPreferencesKey("show_preview")
     val nonTv = booleanPreferencesKey("show_non_tv")
     val pinned = stringPreferencesKey("pinned")
-    val jellyfinUrl = stringPreferencesKey("jellyfin_url")
-    val jellyfinApiKey = stringPreferencesKey("jellyfin_api_key")
-    val jellyfinUserId = stringPreferencesKey("jellyfin_user_id")
     val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
 }
 
@@ -40,9 +53,6 @@ class TvSettingsStore(context: Context) {
             showContentPreview = p[Keys.preview] ?: true,
             showNonTvApps = p[Keys.nonTv] ?: false,
             pinnedPackages = p[Keys.pinned]?.split(SEP)?.filter { it.isNotBlank() } ?: emptyList(),
-            jellyfinUrl = p[Keys.jellyfinUrl].orEmpty(),
-            jellyfinApiKey = p[Keys.jellyfinApiKey].orEmpty(),
-            jellyfinUserId = p[Keys.jellyfinUserId].orEmpty(),
             tmdbApiKey = p[Keys.tmdbApiKey].orEmpty(),
         )
     }
@@ -58,15 +68,6 @@ class TvSettingsStore(context: Context) {
     }
     suspend fun setShowNonTvApps(v: Boolean) = store.edit {
         if (it[Keys.nonTv] != v) it[Keys.nonTv] = v
-    }
-
-    suspend fun setJellyfinConfig(url: String, apiKey: String, userId: String) = store.edit {
-        val cleanUrl = url.trim().trimEnd('/')
-        val cleanKey = apiKey.trim()
-        val cleanUser = userId.trim()
-        if (it[Keys.jellyfinUrl] != cleanUrl) it[Keys.jellyfinUrl] = cleanUrl
-        if (it[Keys.jellyfinApiKey] != cleanKey) it[Keys.jellyfinApiKey] = cleanKey
-        if (it[Keys.jellyfinUserId] != cleanUser) it[Keys.jellyfinUserId] = cleanUser
     }
 
     suspend fun setTmdbApiKey(apiKey: String) = store.edit {
@@ -103,9 +104,6 @@ class TvSettingsStore(context: Context) {
         if (it[Keys.nonTv] != s.showNonTvApps) it[Keys.nonTv] = s.showNonTvApps
         val joinedPinned = s.pinnedPackages.joinToString(SEP)
         if (it[Keys.pinned] != joinedPinned) it[Keys.pinned] = joinedPinned
-        if (it[Keys.jellyfinUrl] != s.jellyfinUrl) it[Keys.jellyfinUrl] = s.jellyfinUrl
-        if (it[Keys.jellyfinApiKey] != s.jellyfinApiKey) it[Keys.jellyfinApiKey] = s.jellyfinApiKey
-        if (it[Keys.jellyfinUserId] != s.jellyfinUserId) it[Keys.jellyfinUserId] = s.jellyfinUserId
         if (it[Keys.tmdbApiKey] != s.tmdbApiKey) it[Keys.tmdbApiKey] = s.tmdbApiKey
     }
 }

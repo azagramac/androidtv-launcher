@@ -1,5 +1,6 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.LruCache
@@ -178,7 +179,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
         }
     }
 
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(w, h)
     bmp.setPixels(pixels, 0, w, 0, 0, w, h)
     val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
     val out = if (hw != null) {
@@ -485,7 +486,6 @@ fun AppDock(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val requesters = remember { HashMap<String, FocusRequester>() }
-    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
 
     focusController.fallbackRequester = firstItemFocus
     focusController.visibleKeysProvider = {
@@ -497,7 +497,6 @@ fun AppDock(
             listState.animateScrollToItem(0)
             withFrameNanos { }
             val firstKey = apps.first().key
-            lastFocusedKey = firstKey
             focusController.lastFocusedKey = firstKey
             val res = runCatching { requesters[firstKey]?.requestFocus() ?: firstItemFocus.requestFocus() }
             TvDiagLog.focus("dockHomeReset", "homeTick=$homeTick ok=${res.isSuccess}")
@@ -550,18 +549,12 @@ fun AppDock(
                     }
                 }
                 val isMoving = app.packageName == movingPackage
-                val firstVisibleIdx = listState.firstVisibleItemIndex
-                val attachDockFocus = if (lastFocusedKey != null && apps.any { it.key == lastFocusedKey }) {
-                    app.key == lastFocusedKey
-                } else {
-                    index == firstVisibleIdx
-                }
                 val (primary, secondary) = colorCache[app.packageName]
                     ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
 
                 val baseMod = Modifier
                     .focusRequester(itemRequester)
-                    .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
+                    .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
                     .then(if (!isMoving) Modifier.focusProperties { up = resolveUpFocus() } else Modifier)
                     .onPreviewKeyEvent { e ->
                         if (isMoving) {
@@ -628,7 +621,6 @@ fun AppDock(
                     primaryColor = primary,
                     secondaryColor = secondary,
                     onFocused = {
-                        lastFocusedKey = it.key
                         focusController.lastFocusedKey = it.key
                         onFocused(it)
                     },
@@ -688,11 +680,6 @@ fun AppGrid(
                 }
                 val (primary, secondary) = colorCache[app.packageName]
                     ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
-                val attachFirst = if (focusController.lastFocusedKey != null) {
-                    app.key == focusController.lastFocusedKey
-                } else {
-                    index == gridState.firstVisibleItemIndex
-                }
                 AppDockCard(
                     app = app,
                     style = style,
@@ -709,7 +696,7 @@ fun AppGrid(
                     idleBorderColor = idleBorderColor,
                     modifier = Modifier
                         .focusRequester(itemRequester)
-                        .then(if (attachFirst) Modifier.focusRequester(firstItemFocus) else Modifier)
+                        .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
                         .onPreviewKeyEvent { e ->
                             if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
                                 val visible = gridState.layoutInfo.visibleItemsInfo

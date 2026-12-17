@@ -78,9 +78,9 @@ fun TopBar(
     resolveDownFocus: () -> FocusRequester,
     onNavigateDown: () -> Boolean,
     onTab: (NavTab) -> Unit,
+    modifier: Modifier = Modifier,
     isAppsView: Boolean = false,
     isAppsLight: Boolean = false,
-    modifier: Modifier = Modifier,
 ) {
     val appsSurfaceMix by animateFloatAsState(
         targetValue = if (isAppsView) 1f else 0f,

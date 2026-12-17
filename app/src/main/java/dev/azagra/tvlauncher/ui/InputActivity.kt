@@ -17,4 +17,7 @@ object InputActivity {
     }
 
     fun isIdle(): Boolean = SystemClock.uptimeMillis() - lastKeyUptimeMs >= IDLE_THRESHOLD_MS
+
+    fun remainingIdleMs(): Long =
+        (IDLE_THRESHOLD_MS - (SystemClock.uptimeMillis() - lastKeyUptimeMs)).coerceAtLeast(0L)
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -96,6 +97,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     )
     private val focusedPackage = MutableStateFlow<String?>(null)
     private val isForeground = MutableStateFlow(false)
+    private val firstFrameReady = MutableStateFlow(false)
     private val inFlightRefreshes: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val _accentColor = MutableStateFlow(TvLauncherUiState.DEFAULT_ACCENT)
@@ -150,10 +152,12 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        // Precalentamiento PARALELO y AISLADO (SupervisorJob): si Jellyfin no tiene NAS,
-        // Prime Video, Disney+ y Netflix cargan igualmente en paralelo sin esperar ni bloquearse.
+        // Precalentamiento PARALELO y AISLADO (SupervisorJob): espera al primer frame para no
+        // competir con el Cold Start; si Jellyfin no tiene NAS, Prime Video, Disney+ y Netflix
+        // cargan igualmente en paralelo sin esperar ni bloquearse.
         // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
         viewModelScope.launch(SupervisorJob()) {
+            firstFrameReady.first { it }
             combine(
                 settingsStore.settings,
                 appsRepo.apps.map { list -> list.map { it.packageName }.toSet() }.distinctUntilChanged(),
@@ -163,9 +167,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     old.third == new.third &&
                         old.second == new.second &&
                         old.first.showContentPreview == new.first.showContentPreview &&
-                        old.first.jellyfinUrl == new.first.jellyfinUrl &&
-                        old.first.jellyfinApiKey == new.first.jellyfinApiKey &&
-                        old.first.jellyfinUserId == new.first.jellyfinUserId &&
                         old.first.tmdbApiKey == new.first.tmdbApiKey &&
                         old.first.pinnedPackages == new.first.pinnedPackages
                 }
@@ -178,19 +179,11 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         .filter { it in supportedTmdb }
 
                     supervisorScope {
-                        if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
+                        if ("org.jellyfin.androidtv" in installedPkgs) {
                             launch {
                                 val pkg = "org.jellyfin.androidtv"
-                                val items = previews.load(
-                                    packageName = pkg,
-                                    jellyfinUrl = s.jellyfinUrl,
-                                    jellyfinApiKey = s.jellyfinApiKey,
-                                    jellyfinUserId = s.jellyfinUserId,
-                                )
+                                val items = previews.load(packageName = pkg)
                                 prewarmCardThumbnails(items)
-                                if (previews.isRamCacheExpired(pkg, s.jellyfinUrl, s.jellyfinUserId)) {
-                                    refreshSinglePackageInBackground(pkg, s)
-                                }
                             }
                         }
                         if (tmdbKey.isNotBlank()) {
@@ -250,8 +243,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         // Si ya está en RAM (p. ej. tras invalidación o arranque), emitir al instante.
                         val cached = previews.peekCached(
                             packageName = pkg,
-                            jellyfinUrl = settings.jellyfinUrl,
-                            jellyfinUserId = settings.jellyfinUserId,
                             tmdbApiKey = tmdbKey,
                         )
                         if (cached != null) {
@@ -264,9 +255,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
                         val items = previews.load(
                             packageName = pkg,
-                            jellyfinUrl = settings.jellyfinUrl,
-                            jellyfinApiKey = settings.jellyfinApiKey,
-                            jellyfinUserId = settings.jellyfinUserId,
                             tmdbApiKey = tmdbKey,
                         )
                         if (items.isNotEmpty()) {
@@ -333,13 +321,23 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
+     * Señala que el primer frame ya se ha dibujado para iniciar el precalentamiento en segundo plano
+     * y la comprobación de TTL de 6 horas sin competir con el arranque en frío.
+     */
+    fun onFirstFrameDrawn() {
+        if (firstFrameReady.compareAndSet(false, true) && isForeground.value) {
+            refreshExpiredCatalogsAsync()
+        }
+    }
+
+    /**
      * Marca si el launcher está visible en primer plano (`ON_START` / `ON_STOP`):
      * al volver a primer plano verifica sin bloqueo si algún catálogo en RAM ha superado las 6 h.
      */
     fun setForeground(active: Boolean) {
         val wasActive = isForeground.value
         isForeground.value = active
-        if (active && !wasActive) {
+        if (active && !wasActive && firstFrameReady.value) {
             refreshExpiredCatalogsAsync()
         }
     }
@@ -350,9 +348,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         val tmdbKey = effectiveTmdbKey(s)
         val installedPkgs = appsRepo.apps.value.map { it.packageName }
         val candidates = ArrayList<String>()
-        if (s.jellyfinUrl.isNotBlank() && s.jellyfinApiKey.isNotBlank()) {
-            candidates += "org.jellyfin.androidtv"
-        }
         if (tmdbKey.isNotBlank()) {
             val supportedTmdb = previews.tmdbSupportedPackages()
             (s.pinnedPackages + installedPkgs)
@@ -360,7 +355,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 .filterTo(candidates) { it in supportedTmdb }
         }
         for (pkg in candidates) {
-            if (previews.isRamCacheExpired(pkg, s.jellyfinUrl, s.jellyfinUserId, tmdbKey)) {
+            if (previews.isRamCacheExpired(pkg, tmdbKey)) {
                 refreshSinglePackageInBackground(pkg, s)
             }
         }
@@ -373,9 +368,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 val tmdbKey = effectiveTmdbKey(s)
                 val fresh = previews.refreshInBackground(
                     packageName = pkg,
-                    jellyfinUrl = s.jellyfinUrl,
-                    jellyfinApiKey = s.jellyfinApiKey,
-                    jellyfinUserId = s.jellyfinUserId,
                     tmdbApiKey = tmdbKey,
                 )
                 if (!fresh.isNullOrEmpty()) {
@@ -434,8 +426,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
         val cached = previews.peekCached(
             packageName = app.packageName,
-            jellyfinUrl = settings.jellyfinUrl,
-            jellyfinUserId = settings.jellyfinUserId,
             tmdbApiKey = effectiveTmdbKey(settings),
         )
         if (cached != null) {
@@ -446,7 +436,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     TvDiagLog.focus("previewSyncHit", "pkg=${app.packageName} items=${cached.size}")
                 }
             }
-            if (previews.isRamCacheExpired(app.packageName, settings.jellyfinUrl, settings.jellyfinUserId, effectiveTmdbKey(settings))) {
+            if (previews.isRamCacheExpired(app.packageName, effectiveTmdbKey(settings))) {
                 refreshSinglePackageInBackground(app.packageName, settings)
             }
         } else if (_previewState.value.focusedBackdrop != null) {
@@ -545,15 +535,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     fun setShowNonTvApps(v: Boolean) {
         TvDiagLog.settings("setShowNonTvApps", "value=$v")
         viewModelScope.launch { settingsStore.setShowNonTvApps(v) }
-    }
-
-    fun saveJellyfinConfig(url: String, apiKey: String, userId: String) {
-        TvDiagLog.settings("saveJellyfinConfig", "hasUrl=${url.isNotBlank()} hasKey=${apiKey.isNotBlank()}")
-        viewModelScope.launch {
-            settingsStore.setJellyfinConfig(url, apiKey, userId)
-            previews.invalidateJellyfin()
-            local.update { it.copy(message = UiMessage(R.string.settings_provider_saved)) }
-        }
     }
 
     fun saveTmdbApiKey(apiKey: String) {
