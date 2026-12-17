@@ -59,4 +59,18 @@
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Escuro</string>
     <string name="theme_mode_light">Claro</string>
+    <string name="ota_channel_stable">Versão estável</string>
+    <string name="ota_channel_prerelease">Versão preliminar</string>
+    <string name="ota_new_version_available">Uma nova versão está disponível: %1$s</string>
+    <string name="ota_default_summary_stable">Melhorias de desempenho e correções de erros.</string>
+    <string name="ota_default_summary_prerelease">Inclui novos recursos e melhorias na experiência.</string>
+    <string name="ota_action_dismiss">Ignorar</string>
+    <string name="ota_action_update">Atualizar</string>
+    <string name="ota_action_switch_stable">Mudar para versão estável</string>
+    <string name="ota_action_retry">Tentar novamente</string>
+    <string name="ota_action_retry_install">Instalar agora</string>
+    <string name="ota_downloading">A transferir %1$s…</string>
+    <string name="ota_installing">A preparar instalação…</string>
+    <string name="ota_permission_needed">Ative a permissão para instalar apps desconhecidas nas Definições e prima Instalar agora.</string>
+    <string name="ota_download_error">Não foi possível transferir a atualização (%1$s).</string>
 </resources>

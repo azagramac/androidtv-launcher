@@ -59,4 +59,18 @@
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Sombre</string>
     <string name="theme_mode_light">Clair</string>
+    <string name="ota_channel_stable">Version stable</string>
+    <string name="ota_channel_prerelease">Version préliminaire</string>
+    <string name="ota_new_version_available">Une nouvelle version est disponible : %1$s</string>
+    <string name="ota_default_summary_stable">Améliorations de performances et corrections de bugs.</string>
+    <string name="ota_default_summary_prerelease">Inclut de nouvelles fonctionnalités et améliorations.</string>
+    <string name="ota_action_dismiss">Ignorer</string>
+    <string name="ota_action_update">Mettre à jour</string>
+    <string name="ota_action_switch_stable">Passer en version stable</string>
+    <string name="ota_action_retry">Réessayer</string>
+    <string name="ota_action_retry_install">Installer maintenant</string>
+    <string name="ota_downloading">Téléchargement de %1$s…</string>
+    <string name="ota_installing">Préparation de l\'installation…</string>
+    <string name="ota_permission_needed">Autorisez les sources inconnues dans les Paramètres, puis appuyez sur Installer maintenant.</string>
+    <string name="ota_download_error">Impossible de télécharger la mise à jour (%1$s).</string>
 </resources>

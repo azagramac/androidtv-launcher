@@ -59,4 +59,18 @@
     <string name="theme_mode_auto">自動</string>
     <string name="theme_mode_dark">ダーク</string>
     <string name="theme_mode_light">ライト</string>
+    <string name="ota_channel_stable">安定版</string>
+    <string name="ota_channel_prerelease">プレリリース版</string>
+    <string name="ota_new_version_available">新しいバージョンが利用可能です: %1$s</string>
+    <string name="ota_default_summary_stable">パフォーマンスの改善と不具合の修正。</string>
+    <string name="ota_default_summary_prerelease">新機能と体験の改善が含まれています。</string>
+    <string name="ota_action_dismiss">スキップ</string>
+    <string name="ota_action_update">アップデート</string>
+    <string name="ota_action_switch_stable">安定版に更新</string>
+    <string name="ota_action_retry">再試行</string>
+    <string name="ota_action_retry_install">今すぐインストール</string>
+    <string name="ota_downloading">%1$s をダウンロード中…</string>
+    <string name="ota_installing">インストールを準備中…</string>
+    <string name="ota_permission_needed">設定で不明なアプリのインストールを許可してから「今すぐインストール」を押してください。</string>
+    <string name="ota_download_error">アップデートをダウンロードできませんでした (%1$s)。</string>
 </resources>

@@ -59,7 +59,7 @@
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Dark</string>
     <string name="theme_mode_light">Light</string>
-    <string name="ota_dialog_title">Android TV Launcher</string>
+    <string name="ota_dialog_title" translatable="false">Android TV Launcher</string>
     <string name="ota_channel_stable">Stable version</string>
     <string name="ota_channel_prerelease">Pre-release version</string>
     <string name="ota_new_version_available">New version is available: %1$s</string>

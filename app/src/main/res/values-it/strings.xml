@@ -59,4 +59,18 @@
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Scuro</string>
     <string name="theme_mode_light">Chiaro</string>
+    <string name="ota_channel_stable">Versione stabile</string>
+    <string name="ota_channel_prerelease">Versione preliminare</string>
+    <string name="ota_new_version_available">È disponibile una nuova versione: %1$s</string>
+    <string name="ota_default_summary_stable">Miglioramenti delle prestazioni e correzioni di bug.</string>
+    <string name="ota_default_summary_prerelease">Include nuove funzionalità e miglioramenti.</string>
+    <string name="ota_action_dismiss">Salta</string>
+    <string name="ota_action_update">Aggiorna</string>
+    <string name="ota_action_switch_stable">Passa alla versione stabile</string>
+    <string name="ota_action_retry">Riprova</string>
+    <string name="ota_action_retry_install">Installa ora</string>
+    <string name="ota_downloading">Download di %1$s…</string>
+    <string name="ota_installing">Preparazione dell\'installazione…</string>
+    <string name="ota_permission_needed">Consenti app sconosciute nelle Impostazioni, poi premi Installa ora.</string>
+    <string name="ota_download_error">Impossibile scaricare l\'aggiornamento (%1$s).</string>
 </resources>
