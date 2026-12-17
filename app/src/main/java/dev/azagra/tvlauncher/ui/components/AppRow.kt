@@ -100,7 +100,9 @@ import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
@@ -118,10 +120,19 @@ internal fun clearCardGlowCache() {
     cardGlowCache.evictAll()
 }
 
+private fun cardGlowKey(primaryColor: Color, secondaryColor: Color, cornerDp: Float): Long {
+    val pArgb = primaryColor.toArgb()
+    val sArgb = secondaryColor.toArgb()
+    return ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
+}
+
+private fun peekCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap? =
+    cardGlowCache.get(cardGlowKey(primaryColor, secondaryColor, cornerDp))
+
 private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap {
     val pArgb = primaryColor.toArgb()
     val sArgb = secondaryColor.toArgb()
-    val key = ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
+    val key = cardGlowKey(primaryColor, secondaryColor, cornerDp)
     cardGlowCache.get(key)?.let { return it }
 
     val w = 96
@@ -285,6 +296,16 @@ fun AppDockCard(
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 340f),
         label = "dockCardGlow",
     )
+    var glowBitmap by remember(primaryColor, secondaryColor, cornerDp) {
+        mutableStateOf(peekCardGlow(primaryColor, secondaryColor, cornerDp.value))
+    }
+    LaunchedEffect(primaryColor, secondaryColor, cornerDp) {
+        if (glowBitmap == null) {
+            glowBitmap = withContext(Dispatchers.Default) {
+                getOrBakeCardGlow(primaryColor, secondaryColor, cornerDp.value)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -299,10 +320,9 @@ fun AppDockCard(
             modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawWithCache {
-                    // Halo SDF redondeado pre-horneado en textura HARDWARE: 1 solo blit bilineal por frame (0 shaders en GPU).
+                    // Halo SDF redondeado horneado fuera del hilo UI (Dispatchers.Default): 0 ms de bloqueo en draw.
                     val spreadX = GLOW_SPREAD_X_DP.dp.toPx().toInt()
                     val spreadY = GLOW_SPREAD_Y_DP.dp.toPx().toInt()
-                    val glowBitmap = getOrBakeCardGlow(primaryColor, secondaryColor, cornerDp.value)
                     val glowOffset = IntOffset(-spreadX, -spreadY)
                     val glowSize = IntSize(size.width.toInt() + spreadX * 2, size.height.toInt() + spreadY * 2)
 
@@ -320,9 +340,10 @@ fun AppDockCard(
 
                     onDrawWithContent {
                         val g = glowStrength.value
-                        if (g > 0.01f) {
+                        val bakedGlow = glowBitmap
+                        if (g > 0.01f && bakedGlow != null) {
                             drawImage(
-                                image = glowBitmap,
+                                image = bakedGlow,
                                 dstOffset = glowOffset,
                                 dstSize = glowSize,
                                 alpha = g,

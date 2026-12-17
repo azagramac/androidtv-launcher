@@ -51,11 +51,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
-private const val BAKE_W = 960
-private const val BAKE_H = 540
+private const val BAKE_W = 640
+private const val BAKE_H = 360
 private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
 private val WallpaperBase = Color(WALLPAPER_BASE_INT)
-private const val MANUAL_CROSSFADE_MS = 170
 private const val AUTO_ROTATION_CROSSFADE_MS = 500
 private const val TMDB_ROTATION_INTERVAL_MS = 10_000L
 
@@ -210,15 +209,16 @@ fun AmbientWallpaperLayer(
             baked
         }
         if (next === currentBitmap) return@LaunchedEffect
-        val crossfadeMs = if (isAuto) AUTO_ROTATION_CROSSFADE_MS else MANUAL_CROSSFADE_MS
         val prev = currentBitmap
-        previousBitmap = prev
-        currentBitmap = next
-        if (prev != null) {
+        if (isAuto && prev != null) {
+            previousBitmap = prev
+            currentBitmap = next
             blendProgress.snapTo(0f)
-            blendProgress.animateTo(1f, tween(durationMillis = crossfadeMs, easing = FastOutSlowInEasing))
+            blendProgress.animateTo(1f, tween(durationMillis = AUTO_ROTATION_CROSSFADE_MS, easing = FastOutSlowInEasing))
             previousBitmap = null
         } else {
+            previousBitmap = null
+            currentBitmap = next
             blendProgress.snapTo(1f)
         }
     }
