@@ -5,15 +5,13 @@ permissions:
 
 on:
   push:
+    branches:
+      - develop
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Optional release tag override'
-        required: false
-        type: string
-        default: ''
 
 env:
   GRADLE_OPTS: "-Dorg.gradle.console=plain -Dorg.gradle.warning.mode=summary"
@@ -91,8 +89,6 @@ jobs:
 
       - name: 🏷️ Resolve version and release tag
         id: meta
-        env:
-          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           BASE_VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\([^"]*\)"[^"]*$/\1/')
@@ -102,58 +98,91 @@ jobs:
           fi
 
           git fetch --tags --force >/dev/null 2>&1 || true
-          LAST_DEV_NUM=$(git tag -l "v${BASE_VERSION}-testing.*" | sed -n "s/^v${BASE_VERSION//./\\.}-testing\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
-          DEV_BUILD_NUM=$(( ${LAST_DEV_NUM:-0} + 1 ))
+          BASE_ESCAPED="${BASE_VERSION//./\\.}"
 
-          IS_PRERELEASE="false"
+          NEXT_BUILD_FOR() {
+            local suffix="$1"
+            local last
+            last=$(git tag -l "v${BASE_VERSION}-${suffix}.*" | sed -n "s/^v${BASE_ESCAPED}-${suffix}\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
+            echo $(( ${last:-0} + 1 ))
+          }
+
+          REF_NAME="${GITHUB_REF_NAME:-}"
+          CHANNEL_KIND="testing"
+          IS_PRERELEASE="true"
+
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME}"
-            if [[ "${TAG}" == *-* ]]; then
+            TAG="${REF_NAME}"
+            if [[ "${TAG}" == *-develop.* ]]; then
+              CHANNEL_KIND="develop"
               IS_PRERELEASE="true"
-            fi
-          else
-            if [ "${GITHUB_REF_NAME:-}" != "main" ] && [ "${GITHUB_REF_NAME:-}" != "master" ]; then
+            elif [[ "${TAG}" == *-* ]]; then
+              CHANNEL_KIND="testing"
               IS_PRERELEASE="true"
-            fi
-            if [ -n "${INPUT_TAG}" ]; then
-              TAG="${INPUT_TAG}"
-              if [[ "${TAG}" == *-* ]]; then
-                IS_PRERELEASE="true"
-              fi
-            elif [ "${IS_PRERELEASE}" = "true" ]; then
-              TAG="v${BASE_VERSION}-testing.${DEV_BUILD_NUM}"
             else
-              TAG="v${BASE_VERSION}"
+              CHANNEL_KIND="release"
+              IS_PRERELEASE="false"
             fi
+          elif [ "${REF_NAME}" = "main" ] || [ "${REF_NAME}" = "master" ]; then
+            CHANNEL_KIND="release"
+            IS_PRERELEASE="false"
+            TAG="v${BASE_VERSION}"
+          elif [ "${REF_NAME}" = "develop" ]; then
+            CHANNEL_KIND="develop"
+            IS_PRERELEASE="true"
+            DEV_NUM=$(NEXT_BUILD_FOR "develop")
+            TAG="v${BASE_VERSION}-develop.${DEV_NUM}"
+          else
+            # Ramas feature/*, hotfix/*, fix/* y cualquier otra rama de trabajo -> testing
+            CHANNEL_KIND="testing"
+            IS_PRERELEASE="true"
+            TEST_NUM=$(NEXT_BUILD_FOR "testing")
+            TAG="v${BASE_VERSION}-testing.${TEST_NUM}"
           fi
 
           EFFECTIVE_VERSION="${TAG#v}"
           BASE_SEMVER="${EFFECTIVE_VERSION%%-*}"
           RELEASE_NAME="${TAG}"
-          BUILD_NUM="${DEV_BUILD_NUM}"
-          if [[ "${TAG}" =~ -testing\.([0-9]+)$ ]]; then
-            BUILD_NUM="${BASH_REMATCH[1]}"
+
+          BUILD_NUM="1"
+          if [[ "${TAG}" =~ \.(0*[0-9]+)$ ]]; then
+            BUILD_NUM=$((10#${BASH_REMATCH[1]}))
           fi
-          if [ "${IS_PRERELEASE}" = "true" ]; then
-            MAKE_LATEST="false"
-            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-develop-${BUILD_NUM}.apk"
-          else
+
+          IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "${BASE_SEMVER}"
+          V_MAJOR=${V_MAJOR:-1}; V_MINOR=${V_MINOR:-0}; V_PATCH=${V_PATCH:-0}
+
+          if [ "${CHANNEL_KIND}" = "release" ]; then
             MAKE_LATEST="true"
             BUILD_NUM="${GITHUB_RUN_NUMBER}"
             APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-release.apk"
+            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + 99 ))
+          elif [ "${CHANNEL_KIND}" = "develop" ]; then
+            MAKE_LATEST="false"
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-${BUILD_NUM}-develop.apk"
+            CODE_SUFFIX=$(( BUILD_NUM > 98 ? 98 : BUILD_NUM ))
+            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + CODE_SUFFIX ))
+          else
+            MAKE_LATEST="false"
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-${BUILD_NUM}-testing.apk"
+            CODE_SUFFIX=$(( BUILD_NUM > 98 ? 98 : BUILD_NUM ))
+            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + CODE_SUFFIX ))
           fi
 
           echo "version=${EFFECTIVE_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "channel=${CHANNEL_KIND}" >> "${GITHUB_OUTPUT}"
           echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "make_latest=${MAKE_LATEST}" >> "${GITHUB_OUTPUT}"
           echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
           echo "apk_filename=${APK_FILENAME}" >> "${GITHUB_OUTPUT}"
 
-          CHANNEL="🚀 Stable"
-          [ "${IS_PRERELEASE}" = "true" ] && CHANNEL="🧪 Pre-release"
-          echo "::notice title=Release::${CHANNEL} · ${TAG} · ${APK_FILENAME}"
+          CHANNEL_LABEL="🚀 Stable (release)"
+          [ "${CHANNEL_KIND}" = "develop" ] && CHANNEL_LABEL="🧪 Pre-release (develop)"
+          [ "${CHANNEL_KIND}" = "testing" ] && CHANNEL_LABEL="🔬 Pre-release (testing)"
+          echo "::notice title=Release::${CHANNEL_LABEL} · ${TAG} (code ${VERSION_CODE}) · ${APK_FILENAME}"
 
       - name: 🧪 JVM unit tests
         id: tests
@@ -235,12 +264,14 @@ jobs:
         id: build
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --console=plain --stacktrace \
             -PappVersionName="${VERSION}" \
+            -PappVersionCode="${VERSION_CODE}" \
             -PrequireReleaseSigning=true \
             -PtmdbApiKey="${TMDB_API_KEY}"
 
