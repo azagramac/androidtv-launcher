@@ -62,8 +62,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -96,27 +99,32 @@ data class OtaDialogUiState(
     val phase: OtaDialogPhase = OtaDialogPhase.Prompt,
 )
 
-private val CardBackground = Color(0xFFF4F6F8)
+private val CardBackground = Color(0xFFF6F7F9)
 private val IconCircleBg = Color(0xFFDCE8F7)
 private val TextPrimary = Color(0xFF1A1C1E)
 private val TextSecondary = Color(0xFF5F6368)
-private val OutlineBorderColor = Color(0xFF747775)
-private val TvBodyColor = Color(0xFF2C3036)
+private val OutlineBorderColor = Color(0xFF8E9199)
+private val TvBodyColor = Color(0xFF2B303A)
 
-// Paleta Variante Estable
-private val StableBlobColor = Color(0xFFE1F2E6)
-private val StablePillBg = Color(0xFFCBEAD4)
-private val StableBadgeAccent = Color(0xFF2E7D47)
+// Paleta Variante Estable (verde)
+private val StableBlobColor = Color(0xFFDDF1E3)
+private val StableBlobSoftColor = Color(0xFFEBF7EE)
+private val StablePillBg = Color(0xFFC9EAD3)
+private val StableBadgeCircle = Color(0xFF247A43)
 private val StablePillText = Color(0xFF10381C)
-private val StablePrimaryBtn = Color(0xFF358450)
+private val StablePrimaryBtn = Color(0xFF34824E)
+private val StablePrimaryBtnFocused = Color(0xFF286E3F)
 
-// Paleta Variante Preliminar
-private val PreBlobColor = Color(0xFFFDEBD6)
-private val PrePillBg = Color(0xFFFCE0B6)
-private val PreBadgeAccent = Color(0xFFA65110)
-private val PreSparkleColor = Color(0xFFF2992E)
+// Paleta Variante Preliminar (ámbar / terracota)
+private val PreBlobColor = Color(0xFFFDE6C7)
+private val PreBlobSoftColor = Color(0xFFFFF2DF)
+private val PrePillBg = Color(0xFFFDE0B0)
+private val PreBadgeCircle = Color(0xFFF09D2B)
+private val PreBadgeIconTint = Color(0xFF6B3200)
+private val PreSparkleColor = Color(0xFFF5A623)
 private val PrePillText = Color(0xFF3E1F05)
-private val PrePrimaryBtn = Color(0xFFC65114)
+private val PrePrimaryBtn = Color(0xFFC24B12)
+private val PrePrimaryBtnFocused = Color(0xFFA93E0C)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -133,10 +141,12 @@ fun OtaUpdateDialog(
     val isBusy = uiState.phase is OtaDialogPhase.Downloading || uiState.phase is OtaDialogPhase.Installing
 
     val blobColor = if (isPrerelease) PreBlobColor else StableBlobColor
+    val blobSoftColor = if (isPrerelease) PreBlobSoftColor else StableBlobSoftColor
     val pillBg = if (isPrerelease) PrePillBg else StablePillBg
     val pillText = if (isPrerelease) PrePillText else StablePillText
-    val sparkleColor = if (isPrerelease) PreSparkleColor else StableBadgeAccent
+    val sparkleColor = if (isPrerelease) PreSparkleColor else StableBadgeCircle
     val primaryBtnColor = if (isPrerelease) PrePrimaryBtn else StablePrimaryBtn
+    val primaryBtnFocusedColor = if (isPrerelease) PrePrimaryBtnFocused else StablePrimaryBtnFocused
     val primaryTrackColor = if (isPrerelease) PrePillBg else StablePillBg
 
     val primaryButtonFocus = remember { FocusRequester() }
@@ -169,39 +179,43 @@ fun OtaUpdateDialog(
             val cardShape = RoundedCornerShape(32.dp)
             Box(
                 modifier = Modifier
-                    .width(700.dp)
+                    .width(790.dp)
                     .clip(cardShape)
                     .background(CardBackground),
             ) {
-                // Blob orgánico superior derecho recortado por el clip de la tarjeta.
+                // Forma orgánica flotante (doble capa pastel suave) detrás del televisor sin invadir texto ni botones.
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val w = size.width
                     val h = size.height
-                    val path = Path().apply {
-                        moveTo(w * 0.66f, 0f)
-                        lineTo(w, 0f)
-                        lineTo(w, h * 0.78f)
-                        cubicTo(
-                            w * 0.88f, h * 0.86f,
-                            w * 0.72f, h * 0.82f,
-                            w * 0.68f, h * 0.62f,
-                        )
-                        cubicTo(
-                            w * 0.64f, h * 0.42f,
-                            w * 0.60f, h * 0.22f,
-                            w * 0.66f, 0f,
-                        )
+                    // Capa exterior muy suave
+                    val outerPath = Path().apply {
+                        moveTo(w * 0.78f, h * 0.14f)
+                        cubicTo(w * 0.87f, h * 0.01f, w * 0.99f, h * 0.08f, w * 0.99f, h * 0.34f)
+                        cubicTo(w * 1.01f, h * 0.62f, w * 0.93f, h * 0.82f, w * 0.80f, h * 0.78f)
+                        cubicTo(w * 0.68f, h * 0.74f, w * 0.67f, h * 0.46f, w * 0.70f, h * 0.28f)
+                        cubicTo(w * 0.72f, h * 0.18f, w * 0.74f, h * 0.18f, w * 0.78f, h * 0.14f)
                         close()
                     }
-                    drawPath(path = path, color = blobColor)
+                    drawPath(path = outerPath, color = blobSoftColor)
+
+                    // Forma orgánica principal centrada detrás de la ilustración TV
+                    val innerPath = Path().apply {
+                        moveTo(w * 0.81f, h * 0.20f)
+                        cubicTo(w * 0.89f, h * 0.08f, w * 0.98f, h * 0.16f, w * 0.97f, h * 0.40f)
+                        cubicTo(w * 0.96f, h * 0.64f, w * 0.88f, h * 0.76f, w * 0.78f, h * 0.71f)
+                        cubicTo(w * 0.70f, h * 0.67f, w * 0.70f, h * 0.42f, w * 0.73f, h * 0.28f)
+                        cubicTo(w * 0.75f, h * 0.21f, w * 0.78f, h * 0.23f, w * 0.81f, h * 0.20f)
+                        close()
+                    }
+                    drawPath(path = innerPath, color = blobColor)
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp, vertical = 28.dp),
+                        .padding(horizontal = 34.dp, vertical = 26.dp),
                 ) {
-                    // Distribución superior en 3 columnas
+                    // Distribución superior en 3 columnas fiel a la referencia
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Top,
@@ -209,6 +223,7 @@ fun OtaUpdateDialog(
                         // Columna izquierda: Icono de la app en círculo 84.dp (#DCE8F7)
                         Box(
                             modifier = Modifier
+                                .padding(top = 4.dp)
                                 .size(84.dp)
                                 .clip(CircleShape)
                                 .background(IconCircleBg),
@@ -218,17 +233,17 @@ fun OtaUpdateDialog(
                                 painter = painterResource(id = R.drawable.ic_launcher_ota),
                                 contentDescription = stringResource(R.string.ota_dialog_title),
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(58.dp),
+                                modifier = Modifier.size(62.dp),
                             )
                         }
 
                         Spacer(Modifier.width(20.dp))
 
-                        // Columna central: Título, píldora de canal, versión y changelog con scroll D-Pad
+                        // Columna central: Título, píldora de canal, versión completa y resumen con scroll D-Pad
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.ota_dialog_title),
-                                fontSize = 26.sp,
+                                fontSize = 27.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary,
                                 maxLines = 1,
@@ -237,37 +252,28 @@ fun OtaUpdateDialog(
 
                             Spacer(Modifier.height(8.dp))
 
-                            // Píldora de canal
+                            // Píldora de canal con círculo de icono (estable verde / preliminar ámbar)
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(pillBg)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    .padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (isPrerelease) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isPrerelease) PreBadgeCircle else StableBadgeCircle),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Science,
+                                        imageVector = if (isPrerelease) Icons.Rounded.Science else Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = PreBadgeAccent,
-                                        modifier = Modifier.size(16.dp),
+                                        tint = if (isPrerelease) PreBadgeIconTint else Color.White,
+                                        modifier = Modifier.size(14.dp),
                                     )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(StableBadgeAccent),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                    }
                                 }
                                 Text(
                                     text = stringResource(
@@ -280,12 +286,26 @@ fun OtaUpdateDialog(
                                 )
                             }
 
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
 
+                            // Línea de versión con el tag destacado en negrita y sin truncar
+                            val versionText = stringResource(R.string.ota_new_version_available, primary.version.displayTag)
+                            val tagStr = primary.version.displayTag
+                            val tagIdx = versionText.indexOf(tagStr)
                             Text(
-                                text = stringResource(R.string.ota_new_version_available, primary.version.displayTag),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Medium,
+                                text = buildAnnotatedString {
+                                    if (tagIdx >= 0) {
+                                        append(versionText.substring(0, tagIdx))
+                                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                            append(tagStr)
+                                        }
+                                        append(versionText.substring(tagIdx + tagStr.length))
+                                    } else {
+                                        append(versionText)
+                                    }
+                                },
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Normal,
                                 color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -305,7 +325,7 @@ fun OtaUpdateDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 72.dp)
+                                    .heightIn(max = 58.dp)
                                     .verticalScroll(scrollState)
                                     .focusable(enabled = scrollState.maxValue > 0)
                                     .onPreviewKeyEvent { e ->
@@ -313,13 +333,21 @@ fun OtaUpdateDialog(
                                             when (e.key) {
                                                 Key.DirectionDown -> {
                                                     if (scrollState.value < scrollState.maxValue) {
-                                                        scope.launch { scrollState.animateScrollTo((scrollState.value + 48).coerceAtMost(scrollState.maxValue)) }
+                                                        scope.launch {
+                                                            scrollState.animateScrollTo(
+                                                                (scrollState.value + 40).coerceAtMost(scrollState.maxValue),
+                                                            )
+                                                        }
                                                         true
                                                     } else false
                                                 }
                                                 Key.DirectionUp -> {
                                                     if (scrollState.value > 0) {
-                                                        scope.launch { scrollState.animateScrollTo((scrollState.value - 48).coerceAtLeast(0)) }
+                                                        scope.launch {
+                                                            scrollState.animateScrollTo(
+                                                                (scrollState.value - 40).coerceAtLeast(0),
+                                                            )
+                                                        }
                                                         true
                                                     } else false
                                                 }
@@ -332,51 +360,56 @@ fun OtaUpdateDialog(
                             ) {
                                 Text(
                                     text = summaryText,
-                                    fontSize = 15.sp,
-                                    lineHeight = 20.sp,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 19.sp,
                                     color = TextSecondary,
                                 )
                             }
                         }
 
-                        Spacer(Modifier.width(16.dp))
+                        Spacer(Modifier.width(18.dp))
 
-                        // Columna derecha: Ilustración TV (112.dp x 76.dp) + peana 44.dp + 3 destellos + icono 36.dp
+                        // Columna derecha: Ilustración TV (124.dp x 82.dp) + peana 48.dp + 3 destellos + icono 36.dp
                         TvUpdateIllustration(
                             isPrerelease = isPrerelease,
                             sparkleColor = sparkleColor,
                         )
                     }
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(22.dp))
 
-                    // Botonera inferior o barras onduladas M3 Expressive en descarga / instalación
+                    // Botonera inferior centrada con margen lateral o barras onduladas M3 Expressive
                     when (val phase = uiState.phase) {
                         OtaDialogPhase.Prompt -> {
+                            val showStableSwitch = isPrerelease && stableOption != null
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (showStableSwitch) 24.dp else 72.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val showStableSwitch = isPrerelease && stableOption != null
                                 OtaOutlinedPillButton(
                                     text = stringResource(R.string.ota_action_dismiss),
+                                    focusRingColor = primaryBtnColor,
                                     onClick = onDismiss,
                                     modifier = Modifier.weight(1f),
                                 )
                                 OtaFilledPillButton(
                                     text = stringResource(R.string.ota_action_update),
                                     containerColor = primaryBtnColor,
+                                    focusedContainerColor = primaryBtnFocusedColor,
                                     onClick = onUpdatePrimary,
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(1.1f)
                                         .focusRequester(primaryButtonFocus),
                                 )
                                 if (showStableSwitch) {
                                     OtaOutlinedPillButton(
                                         text = stringResource(R.string.ota_action_switch_stable),
+                                        focusRingColor = primaryBtnColor,
                                         onClick = onUpdateStable,
-                                        modifier = Modifier.weight(1.25f),
+                                        modifier = Modifier.weight(1.3f),
                                     )
                                 }
                             }
@@ -386,7 +419,11 @@ fun OtaUpdateDialog(
                             val percent = (phase.progress * 100f).toInt().coerceIn(0, 100)
                             val mbDone = phase.downloadedBytes / (1024f * 1024f)
                             val mbTotal = phase.totalBytes / (1024f * 1024f)
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -422,7 +459,11 @@ fun OtaUpdateDialog(
                         }
 
                         is OtaDialogPhase.Installing -> {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                            ) {
                                 Text(
                                     text = stringResource(R.string.ota_installing),
                                     fontSize = 15.sp,
@@ -441,11 +482,15 @@ fun OtaUpdateDialog(
                         }
 
                         is OtaDialogPhase.PermissionRequired -> {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                            ) {
                                 Text(
                                     text = stringResource(R.string.ota_permission_needed),
                                     fontSize = 14.sp,
-                                    color = PreBadgeAccent,
+                                    color = PreBadgeIconTint,
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Row(
@@ -454,12 +499,14 @@ fun OtaUpdateDialog(
                                 ) {
                                     OtaOutlinedPillButton(
                                         text = stringResource(R.string.ota_action_dismiss),
+                                        focusRingColor = primaryBtnColor,
                                         onClick = onDismiss,
                                         modifier = Modifier.weight(1f),
                                     )
                                     OtaFilledPillButton(
                                         text = stringResource(R.string.ota_action_retry_install),
                                         containerColor = primaryBtnColor,
+                                        focusedContainerColor = primaryBtnFocusedColor,
                                         onClick = onRetryInstall,
                                         modifier = Modifier
                                             .weight(1f)
@@ -470,11 +517,15 @@ fun OtaUpdateDialog(
                         }
 
                         is OtaDialogPhase.Error -> {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                            ) {
                                 Text(
                                     text = stringResource(R.string.ota_download_error, phase.message),
                                     fontSize = 14.sp,
-                                    color = PreBadgeAccent,
+                                    color = PreBadgeIconTint,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -485,12 +536,14 @@ fun OtaUpdateDialog(
                                 ) {
                                     OtaOutlinedPillButton(
                                         text = stringResource(R.string.ota_action_dismiss),
+                                        focusRingColor = primaryBtnColor,
                                         onClick = onDismiss,
                                         modifier = Modifier.weight(1f),
                                     )
                                     OtaFilledPillButton(
                                         text = stringResource(R.string.ota_action_retry),
                                         containerColor = primaryBtnColor,
+                                        focusedContainerColor = primaryBtnFocusedColor,
                                         onClick = onUpdatePrimary,
                                         modifier = Modifier
                                             .weight(1f)
@@ -513,47 +566,47 @@ private fun TvUpdateIllustration(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(top = 6.dp, end = 6.dp),
     ) {
         // 3 rayitas de destello arriba a la derecha del televisor
         Canvas(
             modifier = Modifier
-                .width(112.dp)
-                .height(20.dp),
+                .width(124.dp)
+                .height(22.dp),
         ) {
-            val stroke = 3.2.dp.toPx()
-            val right = size.width * 0.86f
-            val baseY = size.height * 0.88f
+            val stroke = 3.4.dp.toPx()
+            val right = size.width * 0.74f
+            val baseY = size.height * 0.86f
             // Izquierda inclinada
             drawLine(
                 color = sparkleColor,
-                start = Offset(right - 22.dp.toPx(), baseY - 2.dp.toPx()),
-                end = Offset(right - 26.dp.toPx(), baseY - 14.dp.toPx()),
+                start = Offset(right - 14.dp.toPx(), baseY - 1.dp.toPx()),
+                end = Offset(right - 19.dp.toPx(), baseY - 13.dp.toPx()),
                 strokeWidth = stroke,
                 cap = StrokeCap.Round,
             )
             // Central vertical
             drawLine(
                 color = sparkleColor,
-                start = Offset(right - 10.dp.toPx(), baseY - 4.dp.toPx()),
-                end = Offset(right - 8.dp.toPx(), baseY - 18.dp.toPx()),
+                start = Offset(right - 2.dp.toPx(), baseY - 3.dp.toPx()),
+                end = Offset(right + 1.dp.toPx(), baseY - 17.dp.toPx()),
                 strokeWidth = stroke,
                 cap = StrokeCap.Round,
             )
             // Derecha inclinada
             drawLine(
                 color = sparkleColor,
-                start = Offset(right + 1.dp.toPx(), baseY),
-                end = Offset(right + 10.dp.toPx(), baseY - 10.dp.toPx()),
+                start = Offset(right + 8.dp.toPx(), baseY + 1.dp.toPx()),
+                end = Offset(right + 18.dp.toPx(), baseY - 9.dp.toPx()),
                 strokeWidth = stroke,
                 cap = StrokeCap.Round,
             )
         }
 
-        // Pantalla del televisor (112.dp x 76.dp, RoundedCornerShape(8.dp))
+        // Pantalla del televisor (124.dp x 82.dp, RoundedCornerShape(8.dp))
         Box(
             modifier = Modifier
-                .size(width = 112.dp, height = 76.dp)
+                .size(width = 124.dp, height = 82.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(TvBodyColor),
             contentAlignment = Alignment.Center,
@@ -562,19 +615,19 @@ private fun TvUpdateIllustration(
                 imageVector = if (isPrerelease) Icons.Rounded.RocketLaunch else Icons.Rounded.Sync,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(38.dp),
             )
         }
 
-        // Cuello + peana fina centrada (44.dp)
+        // Cuello + peana fina centrada (48.dp)
         Box(
             modifier = Modifier
-                .size(width = 8.dp, height = 6.dp)
+                .size(width = 8.dp, height = 7.dp)
                 .background(TvBodyColor),
         )
         Box(
             modifier = Modifier
-                .size(width = 44.dp, height = 4.dp)
+                .size(width = 48.dp, height = 4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(TvBodyColor),
         )
@@ -585,83 +638,111 @@ private fun TvUpdateIllustration(
 private fun OtaFilledPillButton(
     text: String,
     containerColor: Color,
+    focusedContainerColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
-    Button(
-        onClick = onClick,
-        shape = shape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = containerColor,
-            contentColor = Color.White,
-        ),
-        contentPadding = PaddingValues(horizontal = 18.dp),
+    // Anillo exterior limpio del propio color del canal al enfocar (sin marco negro pegado)
+    Box(
         modifier = modifier
-            .height(50.dp)
-            .onFocusChanged { focused = it.isFocused }
             .graphicsLayer {
-                val s = if (focused) 1.03f else 1f
+                val s = if (focused) 1.04f else 1f
                 scaleX = s
                 scaleY = s
             }
             .then(
-                if (focused) Modifier.border(2.5.dp, TextPrimary, shape) else Modifier,
+                if (focused) {
+                    Modifier
+                        .border(2.dp, containerColor.copy(alpha = 0.45f), shape)
+                        .padding(3.dp)
+                } else {
+                    Modifier.padding(3.dp)
+                },
             ),
     ) {
-        Text(
-            text = text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Button(
+            onClick = onClick,
+            shape = shape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (focused) focusedContainerColor else containerColor,
+                contentColor = Color.White,
+            ),
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .onFocusChanged { focused = it.isFocused },
+        ) {
+            Text(
+                text = text,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
 private fun OtaOutlinedPillButton(
     text: String,
+    focusRingColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
-    OutlinedButton(
-        onClick = onClick,
-        shape = shape,
-        border = BorderStroke(
-            width = if (focused) 2.5.dp else 1.dp,
-            color = if (focused) TextPrimary else OutlineBorderColor,
-        ),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (focused) Color(0x14000000) else Color.Transparent,
-            contentColor = TextPrimary,
-        ),
-        contentPadding = PaddingValues(horizontal = 14.dp),
+    Box(
         modifier = modifier
-            .height(50.dp)
-            .onFocusChanged { focused = it.isFocused }
             .graphicsLayer {
-                val s = if (focused) 1.03f else 1f
+                val s = if (focused) 1.04f else 1f
                 scaleX = s
                 scaleY = s
-            },
+            }
+            .padding(3.dp),
     ) {
-        Text(
-            text = text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        OutlinedButton(
+            onClick = onClick,
+            shape = shape,
+            border = BorderStroke(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) focusRingColor else OutlineBorderColor,
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (focused) focusRingColor.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                contentColor = TextPrimary,
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .onFocusChanged { focused = it.isFocused },
+        ) {
+            Text(
+                text = text,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
+
+private val COMMIT_HASH_REGEX = Regex("""\s*\([0-9a-f]{7,10}\)\s*$""")
 
 private fun cleanChangelog(raw: String): String = raw
     .lineSequence()
     .map { it.trim() }
     .filter { it.isNotBlank() && !it.startsWith("##") && !it.startsWith("**Full Changelog**") }
-    .map { line -> line.removePrefix("- ").removePrefix("* ").replace("`", "") }
+    .map { line ->
+        line.removePrefix("- ")
+            .removePrefix("* ")
+            .replace("`", "")
+            .replace(COMMIT_HASH_REGEX, "")
+            .trim()
+    }
     .joinToString("\n")
