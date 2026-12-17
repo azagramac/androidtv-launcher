@@ -1,7 +1,6 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,13 +69,14 @@ import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.ui.theme.TvColors
 import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 // 4 tarjetas visibles + asomo de la 5ª en canvas Android TV de 960 dp de ancho (4*198 + 3*16 + 48 = 888 dp).
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
 private const val CONTENT_TRANSITION_MS = 120
-private const val CONTENT_SWITCH_START_ALPHA = 0.72f
+private const val CAROUSEL_SWITCH_DEBOUNCE_MS = 100L
 private const val MIN_FOCUSABLE_ALPHA = 0.25f
 
 /**
@@ -159,43 +159,30 @@ fun ContextualContentRow(
     // Estado de scroll horizontal independiente por app (persiste incluso al pasar por apps sin contenido).
     val listStates = remember { HashMap<String, LazyListState>() }
 
-    val rich = (previewState.preview as? AppHomePreviewState.RichContent)
+    val incomingRich = (previewState.preview as? AppHomePreviewState.RichContent)
         ?.takeIf { it.items.isNotEmpty() }
 
-    val contentAlpha = remember { Animatable(if (rich != null) 1f else 0f) }
-    val renderedPkg = remember { mutableStateOf(rich?.packageName) }
+    // Debounce de 100 ms al cambiar de app en el dock para evitar reconstruir el LazyRow y saturar RenderThread
+    // con draw commands intermedios durante ráfagas rápidas; el primer pintado y recargas de la misma app son inmediatos.
+    var displayedRich by remember { mutableStateOf(incomingRich) }
+    LaunchedEffect(incomingRich) {
+        if (incomingRich == displayedRich) return@LaunchedEffect
+        if (displayedRich == null || incomingRich?.packageName == displayedRich?.packageName) {
+            displayedRich = incomingRich
+            return@LaunchedEffect
+        }
+        delay(CAROUSEL_SWITCH_DEBOUNCE_MS)
+        displayedRich = incomingRich
+    }
+
+    val rich = displayedRich
 
     // Sincroniza el estado activo del controlador determinista de foco en cada recomposición.
     focusController.activePackage = rich?.packageName
     focusController.activeItems = rich?.items.orEmpty()
-    focusController.currentAlphaProvider = {
-        if (rich == null) {
-            0f
-        } else if (renderedPkg.value != rich.packageName) {
-            if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
-        } else {
-            contentAlpha.value
-        }
-    }
+    focusController.currentAlphaProvider = { if (rich != null) 1f else 0f }
     if (rich == null) {
         focusController.activeListState = null
-    }
-
-    LaunchedEffect(rich?.packageName) {
-        if (rich != null) {
-            val startAlpha = if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
-            if (renderedPkg.value != rich.packageName) {
-                contentAlpha.snapTo(startAlpha)
-                renderedPkg.value = rich.packageName
-            }
-            contentAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
-            )
-        } else {
-            renderedPkg.value = null
-            contentAlpha.snapTo(0f)
-        }
     }
 
     Box(
@@ -210,17 +197,9 @@ fun ContextualContentRow(
             }
             focusController.activeListState = listState
 
+            // Sin graphicsLayer { alpha < 1f } ni FBO offscreen: 0 saveLayer en RenderThread durante cambios de foco.
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val pendingPkgSwitch = renderedPkg.value != rich.packageName
-                        alpha = when {
-                            pendingPkgSwitch && renderedPkg.value == null -> 0f
-                            pendingPkgSwitch -> CONTENT_SWITCH_START_ALPHA
-                            else -> contentAlpha.value
-                        }
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
@@ -368,6 +347,7 @@ private fun MediaPreviewCard(
                 focusedContainerColor = TvColors.Surface3,
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+            glow = ClickableSurfaceDefaults.glow(),
             border = ClickableSurfaceDefaults.border(
                 border = Border(BorderStroke(1.dp, TvColors.SubtleBorder), shape = shape),
                 focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),

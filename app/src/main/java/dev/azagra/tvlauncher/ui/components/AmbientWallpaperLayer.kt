@@ -55,6 +55,7 @@ private const val BAKE_W = 960
 private const val BAKE_H = 540
 private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
 private val WallpaperBase = Color(WALLPAPER_BASE_INT)
+private const val MANUAL_WALLPAPER_DEBOUNCE_MS = 130L
 private const val MANUAL_CROSSFADE_MS = 170
 private const val AUTO_ROTATION_CROSSFADE_MS = 500
 private const val TMDB_ROTATION_INTERVAL_MS = 10_000L
@@ -201,13 +202,18 @@ fun AmbientWallpaperLayer(
     val blendProgress = remember { Animatable(1f) }
 
     LaunchedEffect(target.cacheKey, previewState.imageRetryTick) {
+        val isAuto = lastTransitionWasAuto
+        // Debounce de 130 ms en navegación manual D-Pad para no lanzar crossfades 1080p en medio de ráfagas rápidas.
+        if (currentBitmap != null && !isAuto) {
+            delay(MANUAL_WALLPAPER_DEBOUNCE_MS)
+        }
         val next = bakedWallpaperCache.get(target.cacheKey) ?: run {
             val (baked, complete) = bakeWallpaper(context, target) ?: return@LaunchedEffect
             if (complete) bakedWallpaperCache.put(target.cacheKey, baked)
             baked
         }
         if (next === currentBitmap) return@LaunchedEffect
-        val crossfadeMs = if (lastTransitionWasAuto) AUTO_ROTATION_CROSSFADE_MS else MANUAL_CROSSFADE_MS
+        val crossfadeMs = if (isAuto) AUTO_ROTATION_CROSSFADE_MS else MANUAL_CROSSFADE_MS
         lastTransitionWasAuto = false
         val prev = currentBitmap
         previousBitmap = prev
@@ -221,30 +227,28 @@ fun AmbientWallpaperLayer(
         }
     }
 
-    // Único Canvas estático sin FBO offscreen (saveLayer) ni bucle de frames en reposo:
-    // las texturas RGB_565 ya son 100% opacas; solo pinta WallpaperBase si aún no hay textura horneada.
+    // Único Canvas estático sin FBO offscreen (saveLayer) ni doble pasada en estado estable:
+    // las texturas RGB_565 son 100% opacas; solo pinta dos pasadas durante un crossfade activo.
     Canvas(modifier = modifier.fillMaxSize()) {
         val dst = IntSize(size.width.toInt(), size.height.toInt())
         if (dst.width <= 0 || dst.height <= 0) return@Canvas
-        val p = blendProgress.value
         val prev = previousBitmap
         val curr = currentBitmap
         if (curr == null && prev == null) {
             drawRect(WallpaperBase)
             return@Canvas
         }
-        if (p < 0.999f && prev != null) {
+        val p = blendProgress.value
+        if (prev != null && p < 0.999f) {
             drawImage(image = prev, dstSize = dst, filterQuality = FilterQuality.Low)
-        } else if (curr == null) {
+            if (curr != null) {
+                drawImage(image = curr, dstSize = dst, alpha = p, filterQuality = FilterQuality.Low)
+            }
+        } else if (curr != null) {
+            // Estado estable: una única capa opaca (alpha = 1f) sin doble pasada.
+            drawImage(image = curr, dstSize = dst, filterQuality = FilterQuality.Low)
+        } else {
             drawRect(WallpaperBase)
-        }
-        if (curr != null) {
-            drawImage(
-                image = curr,
-                dstSize = dst,
-                alpha = if (prev != null && p < 0.999f) p else 1f,
-                filterQuality = FilterQuality.Low,
-            )
         }
     }
 }

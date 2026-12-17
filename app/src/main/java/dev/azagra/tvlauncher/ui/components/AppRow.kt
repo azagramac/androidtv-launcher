@@ -270,7 +270,7 @@ fun AppDockCard(
     idleBorderColor: Color = TvColors.SubtleBorder,
 ) {
     val cornerDp = style.cornerDp.dp
-    val shape = RoundedCornerShape(cornerDp)
+    val shape = remember(cornerDp) { RoundedCornerShape(cornerDp) }
     var isFocused by remember { mutableStateOf(false) }
     var lastLongClickAt by remember { mutableLongStateOf(0L) }
     val active = isFocused || isMoving
@@ -383,6 +383,7 @@ fun AppDockCard(
                     focusedContainerColor = CardBaseDark,
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                glow = ClickableSurfaceDefaults.glow(),
                 border = ClickableSurfaceDefaults.border(
                     border = Border.None,
                     focusedBorder = Border.None,
@@ -401,7 +402,12 @@ fun AppDockCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Brush.linearGradient(listOf(TvColors.Surface3, TvColors.Surface1))),
+                                .drawWithCache {
+                                    val fallbackBrush = Brush.linearGradient(
+                                        listOf(TvColors.Surface3, TvColors.Surface1),
+                                    )
+                                    onDrawBehind { drawRect(fallbackBrush) }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             val icon = app.icon
