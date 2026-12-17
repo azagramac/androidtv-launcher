@@ -207,41 +207,38 @@ fun ContextualContentRow(
                 }
 
                 CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
-                    // Aislar LazyRow por packageName evita que cambiar de LazyListState corrompa nodos de foco internos.
-                    key(rich.packageName) {
-                        LazyRow(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            itemsIndexed(rich.items, key = { _, item -> item.id }) { _, item ->
-                                val mountKey = "${rich.packageName}|${item.id}"
-                                val cardRequester = remember(mountKey) { FocusRequester() }
+                    LazyRow(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(rich.items, key = { _, item -> "${rich.packageName}|${item.id}" }) { _, item ->
+                            val mountKey = "${rich.packageName}|${item.id}"
+                            val cardRequester = remember(mountKey) { FocusRequester() }
+                            focusController.mountedRequesters[mountKey] = cardRequester
+                            DisposableEffect(mountKey) {
                                 focusController.mountedRequesters[mountKey] = cardRequester
-                                DisposableEffect(mountKey) {
-                                    focusController.mountedRequesters[mountKey] = cardRequester
-                                    onDispose {
-                                        if (focusController.mountedRequesters[mountKey] === cardRequester) {
-                                            focusController.mountedRequesters.remove(mountKey)
-                                        }
+                                onDispose {
+                                    if (focusController.mountedRequesters[mountKey] === cardRequester) {
+                                        focusController.mountedRequesters.remove(mountKey)
                                     }
                                 }
-                                MediaPreviewCard(
-                                    item = item,
-                                    retryTick = previewState.imageRetryTick,
-                                    accentColor = accentColor,
-                                    upFocus = upFocus,
-                                    downFocus = downFocus,
-                                    onNavigateUp = onNavigateUpToTopBar,
-                                    onNavigateDown = onNavigateDownToDock,
-                                    onFocused = {
-                                        focusController.lastFocusedIdByPkg[rich.packageName] = item.id
-                                        onItemFocused(item)
-                                    },
-                                    onClick = { onItemClick(item) },
-                                    modifier = Modifier.focusRequester(cardRequester),
-                                )
                             }
+                            MediaPreviewCard(
+                                item = item,
+                                retryTick = previewState.imageRetryTick,
+                                accentColor = accentColor,
+                                upFocus = upFocus,
+                                downFocus = downFocus,
+                                onNavigateUp = onNavigateUpToTopBar,
+                                onNavigateDown = onNavigateDownToDock,
+                                onFocused = {
+                                    focusController.lastFocusedIdByPkg[rich.packageName] = item.id
+                                    onItemFocused(item)
+                                },
+                                onClick = { onItemClick(item) },
+                                modifier = Modifier.focusRequester(cardRequester),
+                            )
                         }
                     }
                 }

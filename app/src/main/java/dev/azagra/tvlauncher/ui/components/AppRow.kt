@@ -120,20 +120,24 @@ internal fun clearCardGlowCache() {
     cardGlowCache.evictAll()
 }
 
-private fun cardGlowKey(primaryColor: Color, secondaryColor: Color, cornerDp: Float): Long {
+private fun cardGlowCacheKey(primaryColor: Color, secondaryColor: Color, cornerDp: Float): Long {
     val pArgb = primaryColor.toArgb()
     val sArgb = secondaryColor.toArgb()
     return ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
 }
 
 private fun peekCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap? =
-    cardGlowCache.get(cardGlowKey(primaryColor, secondaryColor, cornerDp))
+    cardGlowCache.get(cardGlowCacheKey(primaryColor, secondaryColor, cornerDp))
 
-private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap {
+private suspend fun bakeCardGlowIfNeeded(
+    primaryColor: Color,
+    secondaryColor: Color,
+    cornerDp: Float,
+): ImageBitmap = withContext(Dispatchers.Default) {
     val pArgb = primaryColor.toArgb()
     val sArgb = secondaryColor.toArgb()
-    val key = cardGlowKey(primaryColor, secondaryColor, cornerDp)
-    cardGlowCache.get(key)?.let { return it }
+    val key = cardGlowCacheKey(primaryColor, secondaryColor, cornerDp)
+    cardGlowCache.get(key)?.let { return@withContext it }
 
     val w = 96
     val h = 64
@@ -200,7 +204,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
         bmp.asImageBitmap()
     }
     cardGlowCache.put(key, out)
-    return out
+    out
 }
 
 /**
@@ -301,9 +305,7 @@ fun AppDockCard(
     }
     LaunchedEffect(primaryColor, secondaryColor, cornerDp) {
         if (glowBitmap == null) {
-            glowBitmap = withContext(Dispatchers.Default) {
-                getOrBakeCardGlow(primaryColor, secondaryColor, cornerDp.value)
-            }
+            glowBitmap = bakeCardGlowIfNeeded(primaryColor, secondaryColor, cornerDp.value)
         }
     }
 
@@ -340,10 +342,10 @@ fun AppDockCard(
 
                     onDrawWithContent {
                         val g = glowStrength.value
-                        val bakedGlow = glowBitmap
-                        if (g > 0.01f && bakedGlow != null) {
+                        val glow = glowBitmap
+                        if (g > 0.01f && glow != null) {
                             drawImage(
-                                image = bakedGlow,
+                                image = glow,
                                 dstOffset = glowOffset,
                                 dstSize = glowSize,
                                 alpha = g,

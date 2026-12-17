@@ -264,7 +264,7 @@ private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pa
             var complete = true
             when (target) {
                 is WallpaperTarget.Backdrop -> {
-                    val src = loadSoftwareBitmap(context, target.url, 780, 440)
+                    val src = loadSoftwareBitmap(context, target.url, BAKE_W, BAKE_H)
                     if (src != null) {
                         drawCenterCrop(canvas, src, RectF(0f, 0f, BAKE_W.toFloat(), BAKE_H.toFloat()), 255)
                     } else {
