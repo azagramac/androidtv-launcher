@@ -27,7 +27,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +65,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.bitmapConfig
 import dev.azagra.tvlauncher.PreviewUiState
+import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.ui.theme.TvColors
@@ -69,6 +77,55 @@ private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
 private const val CONTENT_TRANSITION_MS = 120
 private const val CONTENT_SWITCH_START_ALPHA = 0.72f
+private const val MIN_FOCUSABLE_ALPHA = 0.25f
+
+/**
+ * Controlador determinista de foco para el carrusel contextual:
+ * registra únicamente tarjetas realmente montadas en el árbol activo y garantiza que `DPAD_UP`
+ * desde el dock nunca intente enfocar un `index = 0` desplazado fuera de pantalla o desmontado.
+ */
+@Stable
+class CarouselFocusController {
+    internal var activePackage: String? = null
+    internal var activeListState: LazyListState? = null
+    internal var activeItems: List<PreviewMediaItem> = emptyList()
+    internal var currentAlphaProvider: () -> Float = { 0f }
+    internal val mountedRequesters = HashMap<String, FocusRequester>()
+    internal val lastFocusedIdByPkg = HashMap<String, String>()
+
+    fun requestFocus(): Boolean {
+        val pkg = activePackage ?: return false
+        val state = activeListState ?: return false
+        val items = activeItems
+        if (items.isEmpty() || mountedRequesters.isEmpty()) return false
+        if (currentAlphaProvider() < MIN_FOCUSABLE_ALPHA) return false
+
+        val visibleIndices = state.layoutInfo.visibleItemsInfo.map { it.index }
+        if (visibleIndices.isEmpty()) return false
+
+        // 1) Última tarjeta enfocada de esta app si sigue visible y montada.
+        val lastId = lastFocusedIdByPkg[pkg]
+        if (lastId != null) {
+            val lastIdx = items.indexOfFirst { it.id == lastId }
+            if (lastIdx in visibleIndices) {
+                val req = mountedRequesters["$pkg|$lastId"]
+                if (req != null && runCatching { req.requestFocus() }.getOrDefault(false)) {
+                    return true
+                }
+            }
+        }
+
+        // 2) Primera tarjeta visible actualmente en pantalla.
+        for (idx in visibleIndices.sorted()) {
+            val item = items.getOrNull(idx) ?: continue
+            val req = mountedRequesters["$pkg|${item.id}"] ?: continue
+            if (runCatching { req.requestFocus() }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
+    }
+}
 
 /**
  * Capa 2: Encabezado dinámico + carrusel horizontal 16:9 de novedades por aplicación.
@@ -80,9 +137,11 @@ private const val CONTENT_SWITCH_START_ALPHA = 0.72f
 fun ContextualContentRow(
     previewStateFlow: StateFlow<PreviewUiState>,
     accentColorFlow: StateFlow<Int>,
-    carouselFocus: FocusRequester,
+    focusController: CarouselFocusController,
     upFocus: FocusRequester,
     downFocus: FocusRequester,
+    onNavigateUpToTopBar: () -> Boolean,
+    onNavigateDownToDock: () -> Boolean,
     onItemFocused: (PreviewMediaItem) -> Unit,
     onItemClick: (PreviewMediaItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -105,6 +164,22 @@ fun ContextualContentRow(
 
     val contentAlpha = remember { Animatable(if (rich != null) 1f else 0f) }
     val renderedPkg = remember { mutableStateOf(rich?.packageName) }
+
+    // Sincroniza el estado activo del controlador determinista de foco en cada recomposición.
+    focusController.activePackage = rich?.packageName
+    focusController.activeItems = rich?.items.orEmpty()
+    focusController.currentAlphaProvider = {
+        if (rich == null) {
+            0f
+        } else if (renderedPkg.value != rich.packageName) {
+            if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
+        } else {
+            contentAlpha.value
+        }
+    }
+    if (rich == null) {
+        focusController.activeListState = null
+    }
 
     LaunchedEffect(rich?.packageName) {
         if (rich != null) {
@@ -133,6 +208,7 @@ fun ContextualContentRow(
             val listState = remember(rich.packageName) {
                 listStates.getOrPut(rich.packageName) { LazyListState() }
             }
+            focusController.activeListState = listState
 
             Column(
                 modifier = Modifier
@@ -169,22 +245,41 @@ fun ContextualContentRow(
                 }
 
                 CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
-                    LazyRow(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        itemsIndexed(rich.items, key = { _, item -> item.id }) { index, item ->
-                            MediaPreviewCard(
-                                item = item,
-                                retryTick = previewState.imageRetryTick,
-                                accentColor = accentColor,
-                                upFocus = upFocus,
-                                downFocus = downFocus,
-                                onFocused = { onItemFocused(item) },
-                                onClick = { onItemClick(item) },
-                                modifier = if (index == 0) Modifier.focusRequester(carouselFocus) else Modifier,
-                            )
+                    // Aislar LazyRow por packageName evita que cambiar de LazyListState corrompa nodos de foco internos.
+                    key(rich.packageName) {
+                        LazyRow(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            itemsIndexed(rich.items, key = { _, item -> item.id }) { _, item ->
+                                val mountKey = "${rich.packageName}|${item.id}"
+                                val cardRequester = remember(mountKey) { FocusRequester() }
+                                focusController.mountedRequesters[mountKey] = cardRequester
+                                DisposableEffect(mountKey) {
+                                    focusController.mountedRequesters[mountKey] = cardRequester
+                                    onDispose {
+                                        if (focusController.mountedRequesters[mountKey] === cardRequester) {
+                                            focusController.mountedRequesters.remove(mountKey)
+                                        }
+                                    }
+                                }
+                                MediaPreviewCard(
+                                    item = item,
+                                    retryTick = previewState.imageRetryTick,
+                                    accentColor = accentColor,
+                                    upFocus = upFocus,
+                                    downFocus = downFocus,
+                                    onNavigateUp = onNavigateUpToTopBar,
+                                    onNavigateDown = onNavigateDownToDock,
+                                    onFocused = {
+                                        focusController.lastFocusedIdByPkg[rich.packageName] = item.id
+                                        onItemFocused(item)
+                                    },
+                                    onClick = { onItemClick(item) },
+                                    modifier = Modifier.focusRequester(cardRequester),
+                                )
+                            }
                         }
                     }
                 }
@@ -201,6 +296,8 @@ private fun MediaPreviewCard(
     accentColor: Color,
     upFocus: FocusRequester,
     downFocus: FocusRequester,
+    onNavigateUp: () -> Boolean,
+    onNavigateDown: () -> Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -244,6 +341,25 @@ private fun MediaPreviewCard(
                 .focusProperties {
                     up = upFocus
                     down = downFocus
+                }
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) {
+                        when (e.key) {
+                            Key.DirectionUp -> {
+                                val ok = onNavigateUp()
+                                TvDiagLog.focus("carouselUpToTopBar", "pkg=${item.packageName} ok=$ok")
+                                ok
+                            }
+                            Key.DirectionDown -> {
+                                val ok = onNavigateDown()
+                                TvDiagLog.focus("carouselDownToDock", "pkg=${item.packageName} ok=$ok")
+                                ok
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
                 },
             shape = ClickableSurfaceDefaults.shape(shape),
             colors = ClickableSurfaceDefaults.colors(

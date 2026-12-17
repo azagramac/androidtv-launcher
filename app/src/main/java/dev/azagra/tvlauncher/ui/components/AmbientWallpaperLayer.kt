@@ -1,5 +1,7 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.core.graphics.withSave
+import androidx.core.graphics.createBitmap
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,15 +21,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,14 +47,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import dev.azagra.tvlauncher.ui.InputActivity
 import kotlinx.coroutines.withContext
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 private const val BAKE_W = 960
 private const val BAKE_H = 540
 private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
 private val WallpaperBase = Color(WALLPAPER_BASE_INT)
+private const val TWO_PI = (Math.PI * 2.0).toFloat()
+private const val PAN_CYCLE_SECONDS = 28f
+private const val PAN_OMEGA_RAD_PER_SEC = TWO_PI / PAN_CYCLE_SECONDS
+private const val MIN_PAN_DELTA_RAD = 1e-5f
 
 /**
  * Caché en RAM de fondos ya horneados a 960×540 RGB_565 (copiados a textura HARDWARE):
@@ -71,7 +84,7 @@ private sealed interface WallpaperTarget {
         override val cacheKey: String = "bd|$url|$accentInt"
     }
     data class PosterCollage(val packageName: String, val posterUrls: List<String>, override val accentInt: Int) : WallpaperTarget {
-        override val cacheKey: String = "col|$packageName|${posterUrls.size}|$accentInt"
+        override val cacheKey: String = "col|$packageName|${posterUrls.hashCode()}|$accentInt"
     }
     data class BrandFallback(val packageName: String, val banner: ImageBitmap?, override val accentInt: Int) : WallpaperTarget {
         override val cacheKey: String = "br|$packageName|${banner != null}|$accentInt"
@@ -89,6 +102,7 @@ fun AmbientWallpaperLayer(
     previewStateFlow: StateFlow<PreviewUiState>,
     accentColorFlow: StateFlow<Int>,
     modifier: Modifier = Modifier,
+    isPanActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val previewState by previewStateFlow.collectAsStateWithLifecycle()
@@ -112,7 +126,7 @@ fun AmbientWallpaperLayer(
                 if (preview.usePosterCollageWallpaper) {
                     val urls = preview.items.mapNotNull { it.posterUrl ?: it.backdropUrl.ifBlank { null } }
                     if (urls.isNotEmpty()) {
-                        val key = "${preview.packageName}:${urls.size}"
+                        val key = "${preview.packageName}:${urls.hashCode()}"
                         val shuffled = collageSessionCache.getOrPut(key) { urls.shuffled() }
                         WallpaperTarget.PosterCollage(preview.packageName, shuffled, accentInt)
                     } else {
@@ -160,9 +174,48 @@ fun AmbientWallpaperLayer(
         }
     }
 
+    // Movimiento panorámico lento y continuo en Inicio (ciclo sinusoidal 28 s, 60 Hz):
+    // se lee ÚNICAMENTE dentro de graphicsLayer -> 0 recomposiciones, 0 re-layouts, 0 FBOs y 0 overdraw.
+    val panAngle = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPanActive) {
+        if (!isPanActive) return@LaunchedEffect
+        var lastNanos = 0L
+        val onFrame: (Long) -> Unit = { nowNanos ->
+            if (lastNanos != 0L) {
+                val dtSec = ((nowNanos - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
+                val delta = dtSec * PAN_OMEGA_RAD_PER_SEC
+                if (delta >= MIN_PAN_DELTA_RAD) {
+                    panAngle.floatValue = (panAngle.floatValue + delta) % TWO_PI
+                }
+            }
+            lastNanos = nowNanos
+        }
+        while (true) {
+            // Pausa total (0 frames solicitados, sin sondeo periódico) mientras se navega con el mando.
+            val remainingMs = InputActivity.remainingIdleMs()
+            if (remainingMs > 0L) {
+                lastNanos = 0L
+                delay(remainingMs)
+                continue
+            }
+            withFrameNanos(onFrame)
+        }
+    }
+
     // Único Canvas sin FBO offscreen (saveLayer) ni .background() redundante (ahorra 2.07M px/frame):
     // las texturas RGB_565 ya son 100% opacas; solo pinta WallpaperBase si aún no hay textura horneada.
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val a = panAngle.floatValue
+                val zoom = 1.055f + 0.015f * ((1f - cos(a)) * 0.5f)
+                scaleX = zoom
+                scaleY = zoom
+                translationX = sin(a) * (size.width * 0.022f)
+                translationY = sin(2f * a) * (size.height * 0.014f)
+            },
+    ) {
         val dst = IntSize(size.width.toInt(), size.height.toInt())
         if (dst.width <= 0 || dst.height <= 0) return@Canvas
         val p = blendProgress.value
@@ -191,7 +244,7 @@ fun AmbientWallpaperLayer(
 private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pair<ImageBitmap, Boolean>? =
     withContext(Dispatchers.Default) {
         runCatching {
-            val out = Bitmap.createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
+            val out = createBitmap(BAKE_W, BAKE_H, Bitmap.Config.RGB_565)
             val canvas = Canvas(out)
             canvas.drawColor(WALLPAPER_BASE_INT)
 
@@ -227,7 +280,7 @@ private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pa
                             BAKE_W.toFloat(),
                             BAKE_H * 0.74f,
                         )
-                        drawCenterCrop(canvas, sw, dst, (255 * 0.30f).toInt())
+                        drawCenterCrop(canvas, sw, dst, (255 * 0.37f).toInt())
                         if (sw !== raw) sw.recycle()
                     }
                 }
@@ -249,8 +302,8 @@ private suspend fun bakeWallpaper(context: Context, target: WallpaperTarget): Pa
     }
 
 private fun drawAccentGlow(canvas: Canvas, accentInt: Int) {
-    val c0 = withAlpha(accentInt, 0.28f)
-    val c1 = withAlpha(accentInt, 0.08f)
+    val c0 = withAlpha(accentInt, 0.34f)
+    val c1 = withAlpha(accentInt, 0.11f)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
         shader = RadialGradient(
             BAKE_W * 0.76f,
@@ -275,51 +328,52 @@ private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUr
     val loaded = uniqueUrls.mapNotNull { bitmaps[it] }
     if (loaded.isEmpty()) return false
 
-    canvas.save()
-    val areaLeft = BAKE_W * 0.16f
-    val areaWidth = BAKE_W * 0.84f
-    val areaHeight = BAKE_H * 0.88f
-    val pivotX = areaLeft + areaWidth / 2f
-    val pivotY = areaHeight / 2f
-    canvas.translate(pivotX, pivotY)
-    canvas.rotate(-14f)
-    canvas.scale(1.25f, 1.25f)
-    canvas.translate(-pivotX, -pivotY)
+    canvas.withSave {
+        val areaLeft = BAKE_W * 0.16f
+        val areaWidth = BAKE_W * 0.84f
+        val areaHeight = BAKE_H * 0.88f
+        val pivotX = areaLeft + areaWidth / 2f
+        val pivotY = areaHeight / 2f
+        canvas.translate(pivotX, pivotY)
+        canvas.rotate(-14f)
+        canvas.scale(1.25f, 1.25f)
+        canvas.translate(-pivotX, -pivotY)
 
-    val gap = 12f
-    val cols = 6
-    val rows = 2
-    val tileW = (areaWidth - gap * (cols - 1)) / cols
-    val tileH = tileW * 1.5f
-    val alphaInt = (255 * 0.24f).toInt()
-    for (r in 0 until rows) {
-        for (c in 0 until cols) {
-            val bmp = loaded[(r * cols + c) % loaded.size]
-            val x = areaLeft + c * (tileW + gap)
-            val y = r * (tileH + gap)
-            drawCenterCrop(canvas, bmp, RectF(x, y, x + tileW, y + tileH), alphaInt)
+        val gap = 12f
+        val cols = 6
+        val rows = 2
+        val tileW = (areaWidth - gap * (cols - 1)) / cols
+        val tileH = tileW * 1.5f
+        val alphaInt = (255 * 0.31f).toInt()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val bmp = loaded[(r * cols + c) % loaded.size]
+                val x = areaLeft + c * (tileW + gap)
+                val y = r * (tileH + gap)
+                drawCenterCrop(canvas, bmp, RectF(x, y, x + tileW, y + tileH), alphaInt)
+            }
         }
     }
-    canvas.restore()
     return true
 }
 
 private fun drawReadabilityScrims(canvas: Canvas, isBrand: Boolean) {
+    // Oscuridad reducida en 6%–8% respecto a v1.0.1 para mayor luminosidad ambiental manteniendo contraste AAA.
     val vColors = if (isBrand) {
         intArrayOf(
-            withAlpha(WALLPAPER_BASE_INT, 0.70f),
-            withAlpha(WALLPAPER_BASE_INT, 0.20f),
-            withAlpha(WALLPAPER_BASE_INT, 0.72f),
-            withAlpha(WALLPAPER_BASE_INT, 0.96f),
-            WALLPAPER_BASE_INT,
+            withAlpha(WALLPAPER_BASE_INT, 0.63f),
+            withAlpha(WALLPAPER_BASE_INT, 0.14f),
+            withAlpha(WALLPAPER_BASE_INT, 0.65f),
+            withAlpha(WALLPAPER_BASE_INT, 0.89f),
+            withAlpha(WALLPAPER_BASE_INT, 0.94f),
         )
     } else {
         intArrayOf(
-            withAlpha(WALLPAPER_BASE_INT, 0.72f),
-            withAlpha(WALLPAPER_BASE_INT, 0.30f),
-            withAlpha(WALLPAPER_BASE_INT, 0.80f),
-            withAlpha(WALLPAPER_BASE_INT, 0.95f),
-            withAlpha(WALLPAPER_BASE_INT, 0.98f),
+            withAlpha(WALLPAPER_BASE_INT, 0.65f),
+            withAlpha(WALLPAPER_BASE_INT, 0.22f),
+            withAlpha(WALLPAPER_BASE_INT, 0.73f),
+            withAlpha(WALLPAPER_BASE_INT, 0.88f),
+            withAlpha(WALLPAPER_BASE_INT, 0.92f),
         )
     }
     val vStops = if (isBrand) {
@@ -334,16 +388,16 @@ private fun drawReadabilityScrims(canvas: Canvas, isBrand: Boolean) {
 
     val hColors = if (isBrand) {
         intArrayOf(
-            WALLPAPER_BASE_INT,
-            WALLPAPER_BASE_INT,
-            withAlpha(WALLPAPER_BASE_INT, 0.62f),
+            withAlpha(WALLPAPER_BASE_INT, 0.93f),
+            withAlpha(WALLPAPER_BASE_INT, 0.90f),
+            withAlpha(WALLPAPER_BASE_INT, 0.54f),
             0x00000000,
             0x00000000,
         )
     } else {
         intArrayOf(
-            withAlpha(WALLPAPER_BASE_INT, 0.86f),
-            withAlpha(WALLPAPER_BASE_INT, 0.52f),
+            withAlpha(WALLPAPER_BASE_INT, 0.78f),
+            withAlpha(WALLPAPER_BASE_INT, 0.44f),
             0x00000000,
             0x00000000,
         )

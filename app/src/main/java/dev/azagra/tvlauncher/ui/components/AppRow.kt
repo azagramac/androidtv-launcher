@@ -1,5 +1,6 @@
 package dev.azagra.tvlauncher.ui.components
 
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.LruCache
@@ -27,7 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,7 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -176,7 +179,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
         }
     }
 
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(w, h)
     bmp.setPixels(pixels, 0, w, 0, 0, w, h)
     val hw = runCatching { bmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
     val out = if (hw != null) {
@@ -208,6 +211,42 @@ internal object TvSmoothBringIntoViewSpec : BringIntoViewSpec {
 }
 
 /**
+ * Controlador determinista de foco para listas/cuadrículas de aplicaciones (AppDock y AppGrid):
+ * mantiene únicamente FocusRequesters de tarjetas montadas actualmente y prioriza `lastFocusedKey`
+ * si sigue visible en pantalla, evitando apuntar a nodos reciclados por LazyRow/LazyVerticalGrid.
+ */
+@Stable
+class AppListFocusController {
+    internal val mountedRequesters = HashMap<String, FocusRequester>()
+    internal var lastFocusedKey: String? = null
+    internal var visibleKeysProvider: () -> List<String> = { emptyList() }
+    internal var fallbackRequester: FocusRequester? = null
+
+    fun requestFocus(): Boolean {
+        val visibleKeys = visibleKeysProvider()
+        val last = lastFocusedKey
+        if (last != null && last in visibleKeys) {
+            val req = mountedRequesters[last]
+            if (req != null && runCatching { req.requestFocus() }.getOrDefault(false)) {
+                return true
+            }
+        }
+        for (key in visibleKeys) {
+            val req = mountedRequesters[key] ?: continue
+            if (runCatching { req.requestFocus() }.getOrDefault(false)) {
+                return true
+            }
+        }
+        for ((_, req) in mountedRequesters) {
+            if (runCatching { req.requestFocus() }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return fallbackRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
+    }
+}
+
+/**
  * Componente unificado de tarjeta de aplicación para Inicio y Aplicaciones:
  *  - Borde luminoso en degradado (primario -> secundario, ej. Jellyfin violeta + cian).
  *  - Resplandor exterior por capas redondeadas (drawRoundRect) SIN cortes cuadrados y SIN manchar el interior.
@@ -226,6 +265,9 @@ fun AppDockCard(
     modifier: Modifier = Modifier,
     isMoving: Boolean = false,
     onAccentColor: Color = TvColors.OnAccent,
+    activeLabelColor: Color = Color.White,
+    inactiveLabelColor: Color = Color.White.copy(alpha = 0.65f),
+    idleBorderColor: Color = TvColors.SubtleBorder,
 ) {
     val cornerDp = style.cornerDp.dp
     val shape = RoundedCornerShape(cornerDp)
@@ -297,7 +339,7 @@ fun AppDockCard(
                             )
                         } else {
                             drawRoundRect(
-                                color = TvColors.SubtleBorder,
+                                color = idleBorderColor,
                                 cornerRadius = borderRadius,
                                 style = idleStroke,
                             )
@@ -412,7 +454,7 @@ fun AppDockCard(
                 fontSize = 14.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+            color = if (active) activeLabelColor else inactiveLabelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
@@ -427,7 +469,9 @@ fun AppDock(
     style: IconContainerStyle,
     colorCache: Map<String, Pair<Color, Color>>,
     firstItemFocus: FocusRequester,
+    focusController: AppListFocusController,
     resolveUpFocus: () -> FocusRequester,
+    onNavigateUp: () -> Boolean,
     homeTick: Int,
     movingPackage: String?,
     onAccentColor: Color,
@@ -442,14 +486,18 @@ fun AppDock(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val requesters = remember { HashMap<String, FocusRequester>() }
-    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
+
+    focusController.fallbackRequester = firstItemFocus
+    focusController.visibleKeysProvider = {
+        listState.layoutInfo.visibleItemsInfo.mapNotNull { info -> apps.getOrNull(info.index)?.key }
+    }
 
     LaunchedEffect(homeTick) {
         if (homeTick > 0 && apps.isNotEmpty() && movingPackage == null) {
             listState.animateScrollToItem(0)
             withFrameNanos { }
             val firstKey = apps.first().key
-            lastFocusedKey = firstKey
+            focusController.lastFocusedKey = firstKey
             val res = runCatching { requesters[firstKey]?.requestFocus() ?: firstItemFocus.requestFocus() }
             TvDiagLog.focus("dockHomeReset", "homeTick=$homeTick ok=${res.isSuccess}")
         }
@@ -491,14 +539,22 @@ fun AppDock(
                 val itemRequester = remember(app.key) {
                     requesters.getOrPut(app.key) { FocusRequester() }
                 }
+                focusController.mountedRequesters[app.key] = itemRequester
+                DisposableEffect(app.key) {
+                    focusController.mountedRequesters[app.key] = itemRequester
+                    onDispose {
+                        if (focusController.mountedRequesters[app.key] === itemRequester) {
+                            focusController.mountedRequesters.remove(app.key)
+                        }
+                    }
+                }
                 val isMoving = app.packageName == movingPackage
-                val attachDockFocus = if (lastFocusedKey != null) app.key == lastFocusedKey else index == 0
                 val (primary, secondary) = colorCache[app.packageName]
                     ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
 
                 val baseMod = Modifier
                     .focusRequester(itemRequester)
-                    .then(if (attachDockFocus) Modifier.focusRequester(firstItemFocus) else Modifier)
+                    .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
                     .then(if (!isMoving) Modifier.focusProperties { up = resolveUpFocus() } else Modifier)
                     .onPreviewKeyEvent { e ->
                         if (isMoving) {
@@ -543,6 +599,11 @@ fun AppDock(
                                         false
                                     }
                                 }
+                                Key.DirectionUp -> {
+                                    // Ruta determinista: sube al carrusel si hay tarjetas montadas/enfocables;
+                                    // si no (o si falla por transición/scroll), salta directo a TopBar sin bloqueos.
+                                    onNavigateUp()
+                                }
                                 Key.Back -> {
                                     onBackAtHome()
                                     true
@@ -560,7 +621,7 @@ fun AppDock(
                     primaryColor = primary,
                     secondaryColor = secondary,
                     onFocused = {
-                        lastFocusedKey = it.key
+                        focusController.lastFocusedKey = it.key
                         onFocused(it)
                     },
                     onClick = { if (isMoving) onStopMoving() else onClick(it) },
@@ -581,12 +642,22 @@ fun AppGrid(
     style: IconContainerStyle,
     colorCache: Map<String, Pair<Color, Color>>,
     firstItemFocus: FocusRequester,
+    focusController: AppListFocusController,
+    onNavigateUpToTopBar: () -> Boolean,
+    activeLabelColor: Color,
+    inactiveLabelColor: Color,
+    idleBorderColor: Color,
     onFocused: (TvAppInfo) -> Unit,
     onClick: (TvAppInfo) -> Unit,
     onMenu: (TvAppInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
+    focusController.fallbackRequester = firstItemFocus
+    focusController.visibleKeysProvider = {
+        gridState.layoutInfo.visibleItemsInfo.mapNotNull { info -> apps.getOrNull(info.index)?.key }
+    }
+
     CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
         LazyVerticalGrid(
             state = gridState,
@@ -596,7 +667,17 @@ fun AppGrid(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            items(apps, key = { it.key }) { app ->
+            itemsIndexed(apps, key = { _, app -> app.key }) { index, app ->
+                val itemRequester = remember(app.key) { FocusRequester() }
+                focusController.mountedRequesters[app.key] = itemRequester
+                DisposableEffect(app.key) {
+                    focusController.mountedRequesters[app.key] = itemRequester
+                    onDispose {
+                        if (focusController.mountedRequesters[app.key] === itemRequester) {
+                            focusController.mountedRequesters.remove(app.key)
+                        }
+                    }
+                }
                 val (primary, secondary) = colorCache[app.packageName]
                     ?: (Color(app.accentColor) to Color(app.accentSecondaryColor))
                 AppDockCard(
@@ -604,10 +685,30 @@ fun AppGrid(
                     style = style,
                     primaryColor = primary,
                     secondaryColor = secondary,
-                    onFocused = onFocused,
+                    onFocused = {
+                        focusController.lastFocusedKey = it.key
+                        onFocused(it)
+                    },
                     onClick = onClick,
                     onMenu = onMenu,
-                    modifier = if (app === apps.first()) Modifier.focusRequester(firstItemFocus) else Modifier,
+                    activeLabelColor = activeLabelColor,
+                    inactiveLabelColor = inactiveLabelColor,
+                    idleBorderColor = idleBorderColor,
+                    modifier = Modifier
+                        .focusRequester(itemRequester)
+                        .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                        .onPreviewKeyEvent { e ->
+                            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
+                                val visible = gridState.layoutInfo.visibleItemsInfo
+                                val myInfo = visible.firstOrNull { it.index == index }
+                                val minTopY = visible.minOfOrNull { it.offset.y }
+                                val isTopRow = gridState.firstVisibleItemIndex == 0 &&
+                                    myInfo != null && minTopY != null && myInfo.offset.y <= minTopY + 4
+                                if (isTopRow) onNavigateUpToTopBar() else false
+                            } else {
+                                false
+                            }
+                        },
                 )
             }
         }
