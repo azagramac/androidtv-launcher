@@ -180,11 +180,16 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         .filter { it in supportedTmdb }
 
                     supervisorScope {
-                        if ("org.jellyfin.androidtv" in installedPkgs) {
-                            launch {
-                                val pkg = "org.jellyfin.androidtv"
-                                val items = previews.load(packageName = pkg)
-                                prewarmCardThumbnails(items)
+                        val tvProviderPrewarmTargets = listOf(
+                            "org.jellyfin.androidtv",
+                            "com.google.android.youtube.tv",
+                        )
+                        for (pkg in tvProviderPrewarmTargets) {
+                            if (pkg in installedPkgs) {
+                                launch {
+                                    val items = previews.load(packageName = pkg)
+                                    prewarmCardThumbnails(items)
+                                }
                             }
                         }
                         if (tmdbKey.isNotBlank()) {

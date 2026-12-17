@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,14 +68,12 @@ import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.ui.theme.TvColors
 import dev.azagra.tvlauncher.ui.theme.dynamicAccentTokens
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 // 4 tarjetas visibles + asomo de la 5ª en canvas Android TV de 960 dp de ancho (4*198 + 3*16 + 48 = 888 dp).
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
 private const val CONTENT_TRANSITION_MS = 120
-private const val CAROUSEL_SWITCH_DEBOUNCE_MS = 100L
 private const val MIN_FOCUSABLE_ALPHA = 0.25f
 
 /**
@@ -159,23 +156,9 @@ fun ContextualContentRow(
     // Estado de scroll horizontal independiente por app (persiste incluso al pasar por apps sin contenido).
     val listStates = remember { HashMap<String, LazyListState>() }
 
-    val incomingRich = (previewState.preview as? AppHomePreviewState.RichContent)
+    // Fast-path síncrono de 0 ms desde caché RAM (sin debounce intermedio ni graphicsLayer alpha offscreen).
+    val rich = (previewState.preview as? AppHomePreviewState.RichContent)
         ?.takeIf { it.items.isNotEmpty() }
-
-    // Debounce de 100 ms al cambiar de app en el dock para evitar reconstruir el LazyRow y saturar RenderThread
-    // con draw commands intermedios durante ráfagas rápidas; el primer pintado y recargas de la misma app son inmediatos.
-    var displayedRich by remember { mutableStateOf(incomingRich) }
-    LaunchedEffect(incomingRich) {
-        if (incomingRich == displayedRich) return@LaunchedEffect
-        if (displayedRich == null || incomingRich?.packageName == displayedRich?.packageName) {
-            displayedRich = incomingRich
-            return@LaunchedEffect
-        }
-        delay(CAROUSEL_SWITCH_DEBOUNCE_MS)
-        displayedRich = incomingRich
-    }
-
-    val rich = displayedRich
 
     // Sincroniza el estado activo del controlador determinista de foco en cada recomposición.
     focusController.activePackage = rich?.packageName

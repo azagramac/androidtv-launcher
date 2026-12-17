@@ -55,7 +55,6 @@ private const val BAKE_W = 960
 private const val BAKE_H = 540
 private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
 private val WallpaperBase = Color(WALLPAPER_BASE_INT)
-private const val MANUAL_WALLPAPER_DEBOUNCE_MS = 130L
 private const val MANUAL_CROSSFADE_MS = 170
 private const val AUTO_ROTATION_CROSSFADE_MS = 500
 private const val TMDB_ROTATION_INTERVAL_MS = 10_000L
@@ -138,11 +137,12 @@ fun AmbientWallpaperLayer(
     var autoRotatedUrl by remember(activePackageKey, effectiveBackdrop, tmdbBackdrops) {
         mutableStateOf<String?>(null)
     }
-    var lastTransitionWasAuto by remember(activePackageKey, effectiveBackdrop, tmdbBackdrops) {
-        mutableStateOf(false)
+    // Bandera no observable en Compose (0 recomposiciones al marcar/limpiar transiciones automáticas).
+    val autoTransitionFlag = remember(activePackageKey, effectiveBackdrop, tmdbBackdrops) {
+        BooleanArray(1)
     }
 
-    // Rotación estática cada 10 s solo para TMDB (>= 2 backdrops), cancelada al salir de Inicio o ir a segundo plano.
+    // Rotación estática cada 10 s solo para TMDB (>= 2 backdrops), sin leer estado Compose al pulsar D-Pad.
     LaunchedEffect(isRotationActive, activePackageKey, effectiveBackdrop, tmdbBackdrops) {
         if (!isRotationActive || tmdbBackdrops.size < 2) return@LaunchedEffect
         var currentIndex = effectiveBackdrop
@@ -160,7 +160,7 @@ fun AmbientWallpaperLayer(
                 delay(remaining)
             }
             currentIndex = (currentIndex + 1) % tmdbBackdrops.size
-            lastTransitionWasAuto = true
+            autoTransitionFlag[0] = true
             autoRotatedUrl = tmdbBackdrops[currentIndex]
         }
     }
@@ -202,11 +202,8 @@ fun AmbientWallpaperLayer(
     val blendProgress = remember { Animatable(1f) }
 
     LaunchedEffect(target.cacheKey, previewState.imageRetryTick) {
-        val isAuto = lastTransitionWasAuto
-        // Debounce de 130 ms en navegación manual D-Pad para no lanzar crossfades 1080p en medio de ráfagas rápidas.
-        if (currentBitmap != null && !isAuto) {
-            delay(MANUAL_WALLPAPER_DEBOUNCE_MS)
-        }
+        val isAuto = autoTransitionFlag[0]
+        autoTransitionFlag[0] = false
         val next = bakedWallpaperCache.get(target.cacheKey) ?: run {
             val (baked, complete) = bakeWallpaper(context, target) ?: return@LaunchedEffect
             if (complete) bakedWallpaperCache.put(target.cacheKey, baked)
@@ -214,7 +211,6 @@ fun AmbientWallpaperLayer(
         }
         if (next === currentBitmap) return@LaunchedEffect
         val crossfadeMs = if (isAuto) AUTO_ROTATION_CROSSFADE_MS else MANUAL_CROSSFADE_MS
-        lastTransitionWasAuto = false
         val prev = currentBitmap
         previousBitmap = prev
         currentBitmap = next
