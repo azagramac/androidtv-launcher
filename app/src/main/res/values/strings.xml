@@ -62,7 +62,7 @@
     <string name="ota_dialog_title">Android TV Launcher</string>
     <string name="ota_channel_stable">Stable version</string>
     <string name="ota_channel_prerelease">Pre-release version</string>
-    <string name="ota_new_version_available">A new version is available: %1$s</string>
+    <string name="ota_new_version_available">New version is available: %1$s</string>
     <string name="ota_default_summary_stable">Performance improvements and bug fixes.</string>
     <string name="ota_default_summary_prerelease">Includes new features and experience improvements.</string>
     <string name="ota_action_dismiss">Skip</string>
