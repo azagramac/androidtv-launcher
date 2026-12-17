@@ -363,12 +363,23 @@ class TvPreviewRepository(context: Context) {
 
         val combined = watchNextCandidates + previewCandidates
         val movieCount = combined.count { it.programType == TvContractCompat.PreviewPrograms.TYPE_MOVIE }
-        val seriesCount = combined.count { it.programType == TvContractCompat.PreviewPrograms.TYPE_TV_SERIES }
+        val seriesCount = combined.count { it.programType in JELLYFIN_SERIES_TYPES }
+        val discardedTypes = combined
+            .filter {
+                it.programType != TvContractCompat.PreviewPrograms.TYPE_MOVIE &&
+                    it.programType !in JELLYFIN_SERIES_TYPES
+            }
+            .groupingBy { it.programType }
+            .eachCount()
+            .entries
+            .sortedBy { it.key }
+            .joinToString(",") { "${it.key}:${it.value}" }
+            .ifEmpty { "none" }
         val result = sortJellyfinCandidates(combined, MAX_ITEMS)
 
         TvDiagLog.action(
             "jellyfinScan",
-            "pkg=$pkg raw=$rawPreviewCount watchNext=${watchNextCandidates.size} movies=$movieCount series=$seriesCount final=${result.size}",
+            "pkg=$pkg raw=$rawPreviewCount watchNext=${watchNextCandidates.size} movies=$movieCount series=$seriesCount types=$discardedTypes final=${result.size}",
         )
         return result
     }
@@ -525,6 +536,11 @@ class TvPreviewRepository(context: Context) {
         private const val MAX_ITEMS = 12
         private const val JELLYFIN_PKG = "org.jellyfin.androidtv"
         private const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
+        private val JELLYFIN_SERIES_TYPES = setOf(
+            TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
+            TvContractCompat.PreviewPrograms.TYPE_TV_SEASON,
+            TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE,
+        )
 
         /** Candidato intermedio de Jellyfin para ordenación pura y testeable en JVM. */
         internal data class JellyfinCandidate(
@@ -540,9 +556,9 @@ class TvPreviewRepository(context: Context) {
 
         /**
          * Ordena los candidatos de Jellyfin (WatchNext + PreviewPrograms):
-         *  - Solo permite películas (TYPE_MOVIE) y series (TYPE_TV_SERIES).
-         *  - En WatchNext prioriza películas o elementos con progreso real (descarta series sin progreso).
-         *  - Películas siempre por delante de series; dentro del mismo tipo, WatchNext con progreso,
+         *  - Permite películas (TYPE_MOVIE) y bloque de series (TYPE_TV_SERIES, TYPE_TV_SEASON, TYPE_TV_EPISODE).
+         *  - En WatchNext prioriza películas o elementos con progreso real (descarta series/episodios sin progreso).
+         *  - Películas siempre por delante del bloque de series; dentro del mismo bloque, WatchNext con progreso,
          *    luego weight descendente, engagementTimeMs descendente e _ID descendente.
          */
         internal fun sortJellyfinCandidates(
@@ -554,7 +570,7 @@ class TvPreviewRepository(context: Context) {
                 .filter { c ->
                     when (c.programType) {
                         TvContractCompat.PreviewPrograms.TYPE_MOVIE -> true
-                        TvContractCompat.PreviewPrograms.TYPE_TV_SERIES -> !c.isWatchNext || c.hasProgress
+                        in JELLYFIN_SERIES_TYPES -> !c.isWatchNext || c.hasProgress
                         else -> false
                     }
                 }

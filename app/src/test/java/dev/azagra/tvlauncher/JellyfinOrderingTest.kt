@@ -38,14 +38,23 @@ class JellyfinOrderingTest {
             engagementTimeMs = 9_999L,
             item = item("wn-500", "Old Unplayed Series"),
         )
-        val inProgressWatchNextSeries = JellyfinCandidate(
-            programType = TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
+        val inProgressWatchNextEpisode = JellyfinCandidate(
+            programType = TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE,
             isWatchNext = true,
             hasProgress = true,
             weight = 10,
             id = 200L,
             engagementTimeMs = 5_000L,
-            item = item("wn-200", "Active Series", progress = 0.45f),
+            item = item("wn-200", "Active Episode", progress = 0.45f),
+        )
+        val staleWatchNextEpisode = JellyfinCandidate(
+            programType = TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE,
+            isWatchNext = true,
+            hasProgress = false,
+            weight = 90,
+            id = 450L,
+            engagementTimeMs = 9_000L,
+            item = item("wn-450", "Unplayed WatchNext Episode"),
         )
         val previewSeries = JellyfinCandidate(
             programType = TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
@@ -55,6 +64,24 @@ class JellyfinOrderingTest {
             id = 300L,
             engagementTimeMs = 0L,
             item = item("pr-300", "Latest Series"),
+        )
+        val previewSeason = JellyfinCandidate(
+            programType = TvContractCompat.PreviewPrograms.TYPE_TV_SEASON,
+            isWatchNext = false,
+            hasProgress = false,
+            weight = 70,
+            id = 280L,
+            engagementTimeMs = 0L,
+            item = item("pr-280", "Latest Season"),
+        )
+        val previewEpisode = JellyfinCandidate(
+            programType = TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE,
+            isWatchNext = false,
+            hasProgress = false,
+            weight = 60,
+            id = 260L,
+            engagementTimeMs = 0L,
+            item = item("pr-260", "Latest Episode"),
         )
         val olderMovie = JellyfinCandidate(
             programType = TvContractCompat.PreviewPrograms.TYPE_MOVIE,
@@ -96,19 +123,31 @@ class JellyfinOrderingTest {
         val ordered = TvPreviewRepository.sortJellyfinCandidates(
             listOf(
                 staleWatchNextSeries,
+                staleWatchNextEpisode,
+                previewEpisode,
+                previewSeason,
                 previewSeries,
                 olderMovie,
                 musicItem,
-                inProgressWatchNextSeries,
+                inProgressWatchNextEpisode,
                 newerMovie,
                 inProgressMovie,
             ),
         )
 
         // Películas primero (WatchNext con progreso -> más reciente por weight/_ID),
-        // luego series (WatchNext con progreso -> PreviewPrograms); series WatchNext sin progreso y música descartadas.
+        // luego bloque de series/temporadas/episodios (WatchNext con progreso -> PreviewPrograms);
+        // WatchNext de series/episodios sin progreso y música descartados.
         assertEquals(
-            listOf("Watching Movie", "Newer Movie", "Older Movie", "Active Series", "Latest Series"),
+            listOf(
+                "Watching Movie",
+                "Newer Movie",
+                "Older Movie",
+                "Active Episode",
+                "Latest Series",
+                "Latest Season",
+                "Latest Episode",
+            ),
             ordered.map { it.title },
         )
     }
