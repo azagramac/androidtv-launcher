@@ -11,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,18 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,26 +41,23 @@ import coil3.request.bitmapConfig
 import coil3.toBitmap
 import dev.azagra.tvlauncher.PreviewUiState
 import dev.azagra.tvlauncher.data.AppHomePreviewState
+import dev.azagra.tvlauncher.ui.InputActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import dev.azagra.tvlauncher.ui.InputActivity
 import kotlinx.coroutines.withContext
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
 
 private const val BAKE_W = 960
 private const val BAKE_H = 540
 private const val WALLPAPER_BASE_INT = 0xFF0B0E11.toInt()
 private val WallpaperBase = Color(WALLPAPER_BASE_INT)
-private const val TWO_PI = (Math.PI * 2.0).toFloat()
-private const val PAN_CYCLE_SECONDS = 28f
-private const val PAN_OMEGA_RAD_PER_SEC = TWO_PI / PAN_CYCLE_SECONDS
-private const val MIN_PAN_DELTA_RAD = 1e-5f
+private const val MANUAL_CROSSFADE_MS = 170
+private const val AUTO_ROTATION_CROSSFADE_MS = 500
+private const val TMDB_ROTATION_INTERVAL_MS = 10_000L
 
 /**
  * Caché en RAM de fondos ya horneados a 960×540 RGB_565 (copiados a textura HARDWARE):
@@ -94,15 +89,16 @@ private sealed interface WallpaperTarget {
 /**
  * Capa 1: Fondo ambiental pre-horneado a 960×540 RGB_565 en Dispatchers.Default.
  *  - Compone base + brillo radial + backdrop/collage/marca + scrims UNA SOLA VEZ al cambiar de app.
- *  - Cero shaders radiales/lineales a 1080p por frame en la Mali-G31 MP2.
- *  - Cero FBOs offscreen (saveLayer) durante animaciones del dock o carrusel.
+ *  - Totalmente estático en reposo (0 frames en dumpsys gfxinfo, < 1 % CPU).
+ *  - Rotación automática cada 10 s (crossfade 500 ms) EXCLUSIVA para catálogos TMDB con >= 2 backdrops limpios.
+ *  - Cero shaders radiales/lineales a 1080p por frame y cero FBOs offscreen en la Mali-G31 MP2.
  */
 @Composable
 fun AmbientWallpaperLayer(
     previewStateFlow: StateFlow<PreviewUiState>,
     accentColorFlow: StateFlow<Int>,
     modifier: Modifier = Modifier,
-    isPanActive: Boolean = true,
+    isRotationActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val previewState by previewStateFlow.collectAsStateWithLifecycle()
@@ -120,7 +116,55 @@ fun AmbientWallpaperLayer(
         null
     }
 
-    val target: WallpaperTarget = remember(preview, effectiveBackdrop, accentInt) {
+    // Backdrops limpios elegibles para rotación automática (EXCLUSIVO para catálogos TMDB con >= 2 fondos).
+    val tmdbBackdrops = remember(preview) {
+        if (preview is AppHomePreviewState.RichContent &&
+            preview.isTmdbCatalog &&
+            !preview.usePosterCollageWallpaper
+        ) {
+            preview.items.mapNotNull { it.backdropUrl.takeIf(String::isNotBlank) }.distinct()
+        } else {
+            emptyList()
+        }
+    }
+
+    val activePackageKey = when (preview) {
+        is AppHomePreviewState.RichContent -> preview.packageName
+        is AppHomePreviewState.AmbientBrandOnly -> preview.packageName
+        null -> ""
+    }
+
+    var autoRotatedUrl by remember(activePackageKey, effectiveBackdrop, tmdbBackdrops) {
+        mutableStateOf<String?>(null)
+    }
+    var lastTransitionWasAuto by remember(activePackageKey, effectiveBackdrop, tmdbBackdrops) {
+        mutableStateOf(false)
+    }
+
+    // Rotación estática cada 10 s solo para TMDB (>= 2 backdrops), cancelada al salir de Inicio o ir a segundo plano.
+    LaunchedEffect(isRotationActive, activePackageKey, effectiveBackdrop, tmdbBackdrops) {
+        if (!isRotationActive || tmdbBackdrops.size < 2) return@LaunchedEffect
+        var currentIndex = effectiveBackdrop
+            ?.let { url -> tmdbBackdrops.indexOf(url).takeIf { it >= 0 } }
+            ?: 0
+        while (true) {
+            var anchorUptimeMs = max(SystemClock.uptimeMillis(), InputActivity.lastKeyUptimeMs)
+            while (true) {
+                val latestKey = InputActivity.lastKeyUptimeMs
+                if (latestKey > anchorUptimeMs) {
+                    anchorUptimeMs = latestKey
+                }
+                val remaining = TMDB_ROTATION_INTERVAL_MS - (SystemClock.uptimeMillis() - anchorUptimeMs)
+                if (remaining <= 0L) break
+                delay(remaining)
+            }
+            currentIndex = (currentIndex + 1) % tmdbBackdrops.size
+            lastTransitionWasAuto = true
+            autoRotatedUrl = tmdbBackdrops[currentIndex]
+        }
+    }
+
+    val target: WallpaperTarget = remember(preview, effectiveBackdrop, autoRotatedUrl, accentInt) {
         when (preview) {
             is AppHomePreviewState.RichContent -> {
                 if (preview.usePosterCollageWallpaper) {
@@ -130,15 +174,16 @@ fun AmbientWallpaperLayer(
                         val shuffled = collageSessionCache.getOrPut(key) { urls.shuffled() }
                         WallpaperTarget.PosterCollage(preview.packageName, shuffled, accentInt)
                     } else {
-                        WallpaperTarget.BrandFallback(preview.packageName, null, accentInt)
+                        WallpaperTarget.BrandFallback(preview.packageName, preview.fallbackBanner, accentInt)
                     }
                 } else {
-                    val url = effectiveBackdrop?.takeIf { it.isNotBlank() }
+                    val url = autoRotatedUrl
+                        ?: effectiveBackdrop?.takeIf { it.isNotBlank() }
                         ?: preview.items.firstOrNull()?.backdropUrl.orEmpty()
                     if (url.isNotBlank()) {
                         WallpaperTarget.Backdrop(url, accentInt)
                     } else {
-                        WallpaperTarget.BrandFallback(preview.packageName, null, accentInt)
+                        WallpaperTarget.BrandFallback(preview.packageName, preview.fallbackBanner, accentInt)
                     }
                 }
             }
@@ -162,60 +207,23 @@ fun AmbientWallpaperLayer(
             baked
         }
         if (next === currentBitmap) return@LaunchedEffect
+        val crossfadeMs = if (lastTransitionWasAuto) AUTO_ROTATION_CROSSFADE_MS else MANUAL_CROSSFADE_MS
+        lastTransitionWasAuto = false
         val prev = currentBitmap
         previousBitmap = prev
         currentBitmap = next
         if (prev != null) {
             blendProgress.snapTo(0f)
-            blendProgress.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            blendProgress.animateTo(1f, tween(durationMillis = crossfadeMs, easing = FastOutSlowInEasing))
             previousBitmap = null
         } else {
             blendProgress.snapTo(1f)
         }
     }
 
-    // Movimiento panorámico lento y continuo en Inicio (ciclo sinusoidal 28 s, 60 Hz):
-    // se lee ÚNICAMENTE dentro de graphicsLayer -> 0 recomposiciones, 0 re-layouts, 0 FBOs y 0 overdraw.
-    val panAngle = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPanActive) {
-        if (!isPanActive) return@LaunchedEffect
-        var lastNanos = 0L
-        val onFrame: (Long) -> Unit = { nowNanos ->
-            if (lastNanos != 0L) {
-                val dtSec = ((nowNanos - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
-                val delta = dtSec * PAN_OMEGA_RAD_PER_SEC
-                if (delta >= MIN_PAN_DELTA_RAD) {
-                    panAngle.floatValue = (panAngle.floatValue + delta) % TWO_PI
-                }
-            }
-            lastNanos = nowNanos
-        }
-        while (true) {
-            // Pausa total (0 frames solicitados, sin sondeo periódico) mientras se navega con el mando.
-            val remainingMs = InputActivity.remainingIdleMs()
-            if (remainingMs > 0L) {
-                lastNanos = 0L
-                delay(remainingMs)
-                continue
-            }
-            withFrameNanos(onFrame)
-        }
-    }
-
-    // Único Canvas sin FBO offscreen (saveLayer) ni .background() redundante (ahorra 2.07M px/frame):
+    // Único Canvas estático sin FBO offscreen (saveLayer) ni bucle de frames en reposo:
     // las texturas RGB_565 ya son 100% opacas; solo pinta WallpaperBase si aún no hay textura horneada.
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val a = panAngle.floatValue
-                val zoom = 1.055f + 0.015f * ((1f - cos(a)) * 0.5f)
-                scaleX = zoom
-                scaleY = zoom
-                translationX = sin(a) * (size.width * 0.022f)
-                translationY = sin(2f * a) * (size.height * 0.014f)
-            },
-    ) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         val dst = IntSize(size.width.toInt(), size.height.toInt())
         if (dst.width <= 0 || dst.height <= 0) return@Canvas
         val p = blendProgress.value

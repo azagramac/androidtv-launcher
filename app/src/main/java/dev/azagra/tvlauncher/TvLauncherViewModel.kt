@@ -97,6 +97,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     )
     private val focusedPackage = MutableStateFlow<String?>(null)
     private val isForeground = MutableStateFlow(false)
+    val isForegroundState: StateFlow<Boolean> = isForeground.asStateFlow()
     private val firstFrameReady = MutableStateFlow(false)
     private val inFlightRefreshes: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -293,6 +294,8 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             sectionSubtitle = subtitle,
             items = items,
             usePosterCollageWallpaper = previews.isJellyfinPackage(pkg),
+            fallbackBanner = app?.banner,
+            isTmdbCatalog = pkg in previews.tmdbSupportedPackages() && items.any { it.backdropUrl.isNotBlank() },
         )
     } else {
         AppHomePreviewState.AmbientBrandOnly(
@@ -308,9 +311,10 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         val appCtx = getApplication<Application>()
         val loader = SingletonImageLoader.get(appCtx)
         items.take(5).forEach { item ->
-            if (item.backdropUrl.isNotBlank()) {
+            val cardImageUrl = item.backdropUrl.ifBlank { item.posterUrl.orEmpty() }
+            if (cardImageUrl.isNotBlank()) {
                 val req = ImageRequest.Builder(appCtx)
-                    .data(item.backdropUrl)
+                    .data(cardImageUrl)
                     .bitmapConfig(Bitmap.Config.RGB_565)
                     .allowHardware(true)
                     .size(480, 270)

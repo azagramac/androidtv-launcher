@@ -75,6 +75,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val dockController = remember { AppListFocusController() }
     val gridController = remember { AppListFocusController() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
+    val isForeground by viewModel.isForegroundState.collectAsStateWithLifecycle()
 
     // Conserva qué vista principal (Inicio vs Aplicaciones) está activa detrás de Ajustes rápidos.
     var lastContentTab by remember { mutableStateOf(NavTab.HOME) }
@@ -186,7 +187,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // CAPA 1: En Inicio renderiza el fondo ambiental dinámico con paneo suave a 60 Hz;
+        // CAPA 1: En Inicio renderiza el fondo ambiental estático (con rotación cada 10 s solo en TMDB);
         // en Aplicaciones se oculta por completo y muestra el fondo sólido limpio (#474747 oscuro / #919191 claro).
         if (isAppsView) {
             Box(
@@ -206,7 +207,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             AmbientWallpaperLayer(
                 previewStateFlow = viewModel.previewState,
                 accentColorFlow = viewModel.accentColor,
-                isPanActive = state.tab == NavTab.HOME && menuApp == null,
+                isRotationActive = isForeground && state.tab == NavTab.HOME && menuApp == null,
             )
         }
 

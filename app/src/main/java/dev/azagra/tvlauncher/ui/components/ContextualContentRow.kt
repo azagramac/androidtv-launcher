@@ -312,9 +312,10 @@ private fun MediaPreviewCard(
         label = "mediaCardScale",
     )
 
-    val request = remember(item.backdropUrl) {
+    val cardImageUrl = item.backdropUrl.ifBlank { item.posterUrl.orEmpty() }
+    val request = remember(cardImageUrl) {
         ImageRequest.Builder(context)
-            .data(item.backdropUrl)
+            .data(cardImageUrl)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
             .size(480, 270)
