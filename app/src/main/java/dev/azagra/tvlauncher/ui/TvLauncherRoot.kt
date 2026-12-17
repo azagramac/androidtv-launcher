@@ -57,6 +57,7 @@ import dev.azagra.tvlauncher.ui.components.AppGrid
 import dev.azagra.tvlauncher.ui.components.AppListFocusController
 import dev.azagra.tvlauncher.ui.components.CarouselFocusController
 import dev.azagra.tvlauncher.ui.components.ContextualContentRow
+import dev.azagra.tvlauncher.ui.components.OtaUpdateDialog
 import dev.azagra.tvlauncher.ui.components.SettingsDrawer
 import dev.azagra.tvlauncher.ui.components.TopBar
 import dev.azagra.tvlauncher.ui.theme.TvColors
@@ -76,6 +77,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val gridController = remember { AppListFocusController() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
     val isForeground by viewModel.isForegroundState.collectAsStateWithLifecycle()
+    val otaDialogState by viewModel.otaDialogState.collectAsStateWithLifecycle()
 
     // Conserva qué vista principal (Inicio vs Aplicaciones) está activa detrás de Ajustes rápidos.
     var lastContentTab by remember { mutableStateOf(NavTab.HOME) }
@@ -207,7 +209,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             AmbientWallpaperLayer(
                 previewStateFlow = viewModel.previewState,
                 accentColorFlow = viewModel.accentColor,
-                isRotationActive = isForeground && state.tab == NavTab.HOME && menuApp == null,
+                isRotationActive = isForeground && state.tab == NavTab.HOME && menuApp == null && otaDialogState == null,
             )
         }
 
@@ -363,6 +365,16 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             onTogglePin = { viewModel.togglePin(app) },
             onInfo = { viewModel.openAppInfo(app) },
             onUninstall = { viewModel.uninstallApp(app) },
+        )
+    }
+
+    otaDialogState?.let { otaState ->
+        OtaUpdateDialog(
+            uiState = otaState,
+            onUpdatePrimary = { viewModel.startOtaDownload(useStableOption = false) },
+            onUpdateStable = { viewModel.startOtaDownload(useStableOption = true) },
+            onRetryInstall = viewModel::retryOtaInstall,
+            onDismiss = viewModel::dismissOtaDialog,
         )
     }
 }
