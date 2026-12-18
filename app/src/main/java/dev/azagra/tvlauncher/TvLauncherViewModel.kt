@@ -222,18 +222,22 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         // Limpieza de APKs residuales y comprobación OTA (1 vez por reinicio a los 5 min de encendido,
-        // siempre tras el primer frame para 0 impacto en Cold Start y 0 escrituras innecesarias en NAND).
+        // siempre tras el primer frame + ventana de calma post-arranque para 0 interferencia en Cold Start y benchmarks).
         viewModelScope.launch(SupervisorJob()) {
             firstFrameReady.first { it }
+            val delayMs = (OtaUpdateRepository.BOOT_DELAY_MS - SystemClock.elapsedRealtime())
+                .coerceAtLeast(OTA_POST_LAUNCH_QUIET_MS)
+            delay(delayMs)
             ota.cleanupResidualApks()
-            val delayMs = (OtaUpdateRepository.BOOT_DELAY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            if (delayMs > 0L) delay(delayMs)
             networkOnline.first { it }
             val result = ota.checkOncePerBoot(
                 installedVersionName = BuildConfig.VERSION_NAME,
                 installedVersionCode = BuildConfig.VERSION_CODE,
             )
             if (result != null) {
+                // Espera a que el usuario no esté en medio de una ráfaga D-Pad antes de mostrar el modal.
+                val idleWait = dev.azagra.tvlauncher.ui.InputActivity.remainingIdleMs()
+                if (idleWait > 0L) delay(idleWait)
                 _otaDialogState.value = OtaDialogUiState(result = result, phase = OtaDialogPhase.Prompt)
             }
         }
@@ -353,7 +357,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                     .data(cardImageUrl)
                     .bitmapConfig(Bitmap.Config.RGB_565)
                     .allowHardware(true)
-                    .size(480, 270)
+                    .size(396, 224)
                     .build()
                 loader.enqueue(req)
             }
@@ -695,5 +699,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private companion object {
         const val COLD_FETCH_DEBOUNCE_MS = 80L
         const val CATALOG_EXPIRY_CHECK_INTERVAL_MS = 15 * 60 * 1000L // 15 min solo en primer plano
+        const val OTA_POST_LAUNCH_QUIET_MS = 20_000L // ventana de calma tras abrir el launcher (0 impacto en Cold Start)
     }
 }

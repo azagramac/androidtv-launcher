@@ -96,12 +96,14 @@ private sealed interface WallpaperTarget {
 fun AmbientWallpaperLayer(
     previewStateFlow: StateFlow<PreviewUiState>,
     accentColorFlow: StateFlow<Int>,
+    isForegroundFlow: StateFlow<Boolean>,
     modifier: Modifier = Modifier,
     isRotationActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val previewState by previewStateFlow.collectAsStateWithLifecycle()
     val accentInt by accentColorFlow.collectAsStateWithLifecycle()
+    val isForeground by isForegroundFlow.collectAsStateWithLifecycle()
 
     val preview = previewState.preview
     val focusedBackdropUrl = previewState.focusedBackdrop
@@ -142,8 +144,9 @@ fun AmbientWallpaperLayer(
     }
 
     // Rotación estática cada 10 s solo para TMDB (>= 2 backdrops), sin leer estado Compose al pulsar D-Pad.
-    LaunchedEffect(isRotationActive, activePackageKey, effectiveBackdrop, tmdbBackdrops) {
-        if (!isRotationActive || tmdbBackdrops.size < 2) return@LaunchedEffect
+    val rotationEnabled = isRotationActive && isForeground
+    LaunchedEffect(rotationEnabled, activePackageKey, effectiveBackdrop, tmdbBackdrops) {
+        if (!rotationEnabled || tmdbBackdrops.size < 2) return@LaunchedEffect
         var currentIndex = effectiveBackdrop
             ?.let { url -> tmdbBackdrops.indexOf(url).takeIf { it >= 0 } }
             ?: 0

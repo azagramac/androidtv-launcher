@@ -303,8 +303,9 @@ fun AppDockCard(
     var glowBitmap by remember(primaryColor, secondaryColor, cornerDp) {
         mutableStateOf(peekCardGlow(primaryColor, secondaryColor, cornerDp.value))
     }
-    LaunchedEffect(primaryColor, secondaryColor, cornerDp) {
-        if (glowBitmap == null) {
+    // Solo hornea el halo cuando la tarjeta está activa (enfocada/moviéndose): evita 7 horneados simultáneos en Cold Start.
+    LaunchedEffect(active, primaryColor, secondaryColor, cornerDp) {
+        if (active && glowBitmap == null) {
             glowBitmap = bakeCardGlowIfNeeded(primaryColor, secondaryColor, cornerDp.value)
         }
     }

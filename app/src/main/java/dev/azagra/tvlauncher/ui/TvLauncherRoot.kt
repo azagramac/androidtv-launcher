@@ -76,8 +76,6 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     val dockController = remember { AppListFocusController() }
     val gridController = remember { AppListFocusController() }
     var menuApp by remember { mutableStateOf<TvAppInfo?>(null) }
-    val isForeground by viewModel.isForegroundState.collectAsStateWithLifecycle()
-    val otaDialogState by viewModel.otaDialogState.collectAsStateWithLifecycle()
 
     // Conserva qué vista principal (Inicio vs Aplicaciones) está activa detrás de Ajustes rápidos.
     var lastContentTab by remember { mutableStateOf(NavTab.HOME) }
@@ -209,7 +207,8 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             AmbientWallpaperLayer(
                 previewStateFlow = viewModel.previewState,
                 accentColorFlow = viewModel.accentColor,
-                isRotationActive = isForeground && state.tab == NavTab.HOME && menuApp == null && otaDialogState == null,
+                isForegroundFlow = viewModel.isForegroundState,
+                isRotationActive = state.tab == NavTab.HOME && menuApp == null,
             )
         }
 
@@ -368,6 +367,12 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
         )
     }
 
+    OtaDialogHost(viewModel = viewModel)
+}
+
+@Composable
+private fun OtaDialogHost(viewModel: TvLauncherViewModel) {
+    val otaDialogState by viewModel.otaDialogState.collectAsStateWithLifecycle()
     otaDialogState?.let { otaState ->
         OtaUpdateDialog(
             uiState = otaState,

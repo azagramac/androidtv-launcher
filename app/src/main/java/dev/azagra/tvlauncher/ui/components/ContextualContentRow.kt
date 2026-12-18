@@ -277,7 +277,7 @@ private fun MediaPreviewCard(
             .data(cardImageUrl)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
-            .size(480, 270)
+            .size(396, 224)
             .build()
     }
 
