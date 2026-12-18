@@ -60,8 +60,8 @@
     <string name="theme_mode_dark">Modo oscuro</string>
     <string name="theme_mode_light">Modo claro</string>
     <string name="ota_channel_stable">Versión estable</string>
-    <string name="ota_channel_prerelease">Versión preliminar</string>
-    <string name="ota_new_version_available">Hay una nueva versión disponible: %1$s</string>
+    <string name="ota_channel_prerelease">Versión desarrollo</string>
+    <string name="ota_new_version_available">Nueva versión disponible: %1$s</string>
     <string name="ota_default_summary_stable">Mejoras de rendimiento y correcciones de errores.</string>
     <string name="ota_default_summary_prerelease">Incluye nuevas funciones y mejoras en la experiencia.</string>
     <string name="ota_action_dismiss">Omitir</string>
