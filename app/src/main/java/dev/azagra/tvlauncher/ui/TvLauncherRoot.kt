@@ -57,6 +57,7 @@ import dev.azagra.tvlauncher.ui.components.AppGrid
 import dev.azagra.tvlauncher.ui.components.AppListFocusController
 import dev.azagra.tvlauncher.ui.components.CarouselFocusController
 import dev.azagra.tvlauncher.ui.components.ContextualContentRow
+import dev.azagra.tvlauncher.ui.components.OtaUpdateDialog
 import dev.azagra.tvlauncher.ui.components.SettingsDrawer
 import dev.azagra.tvlauncher.ui.components.TopBar
 import dev.azagra.tvlauncher.ui.theme.TvColors
@@ -186,7 +187,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // CAPA 1: En Inicio renderiza el fondo ambiental dinámico con paneo suave a 60 Hz;
+        // CAPA 1: En Inicio renderiza el fondo ambiental estático (con rotación cada 10 s solo en TMDB);
         // en Aplicaciones se oculta por completo y muestra el fondo sólido limpio (#474747 oscuro / #919191 claro).
         if (isAppsView) {
             Box(
@@ -206,7 +207,8 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             AmbientWallpaperLayer(
                 previewStateFlow = viewModel.previewState,
                 accentColorFlow = viewModel.accentColor,
-                isPanActive = state.tab == NavTab.HOME && menuApp == null,
+                isForegroundFlow = viewModel.isForegroundState,
+                isRotationActive = state.tab == NavTab.HOME && menuApp == null,
             )
         }
 
@@ -362,6 +364,22 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
             onTogglePin = { viewModel.togglePin(app) },
             onInfo = { viewModel.openAppInfo(app) },
             onUninstall = { viewModel.uninstallApp(app) },
+        )
+    }
+
+    OtaDialogHost(viewModel = viewModel)
+}
+
+@Composable
+private fun OtaDialogHost(viewModel: TvLauncherViewModel) {
+    val otaDialogState by viewModel.otaDialogState.collectAsStateWithLifecycle()
+    otaDialogState?.let { otaState ->
+        OtaUpdateDialog(
+            uiState = otaState,
+            onUpdatePrimary = { viewModel.startOtaDownload(useStableOption = false) },
+            onUpdateStable = { viewModel.startOtaDownload(useStableOption = true) },
+            onRetryInstall = viewModel::retryOtaInstall,
+            onDismiss = viewModel::dismissOtaDialog,
         )
     }
 }

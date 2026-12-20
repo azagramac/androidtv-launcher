@@ -2,6 +2,7 @@ package dev.azagra.tvlauncher
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
@@ -17,14 +18,20 @@ import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.NetworkState
+import dev.azagra.tvlauncher.data.OtaInstallResult
+import dev.azagra.tvlauncher.data.OtaUpdateRepository
 import dev.azagra.tvlauncher.data.PreviewMediaItem
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.data.TvBackupManager
 import dev.azagra.tvlauncher.data.TvLauncherSettings
+import dev.azagra.tvlauncher.ui.components.OtaDialogPhase
+import dev.azagra.tvlauncher.ui.components.OtaDialogUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,12 +98,14 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private val appsRepo = container.apps
     private val previews = container.previews
     private val settingsStore = container.settings
+    private val ota = container.ota
 
     private val local = MutableStateFlow(
         LocalState(developerOptionsAvailable = appsRepo.isDeveloperOptionsAvailable()),
     )
     private val focusedPackage = MutableStateFlow<String?>(null)
     private val isForeground = MutableStateFlow(false)
+    val isForegroundState: StateFlow<Boolean> = isForeground.asStateFlow()
     private val firstFrameReady = MutableStateFlow(false)
     private val inFlightRefreshes: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -105,6 +114,12 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _previewState = MutableStateFlow(PreviewUiState())
     val previewState: StateFlow<PreviewUiState> = _previewState.asStateFlow()
+
+    private val _otaDialogState = MutableStateFlow<OtaDialogUiState?>(null)
+    val otaDialogState: StateFlow<OtaDialogUiState?> = _otaDialogState.asStateFlow()
+
+    private var downloadedOtaApk: File? = null
+    private var otaDownloadJob: Job? = null
 
     val state: StateFlow<TvLauncherUiState> = combine(
         appsRepo.apps,
@@ -179,11 +194,16 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         .filter { it in supportedTmdb }
 
                     supervisorScope {
-                        if ("org.jellyfin.androidtv" in installedPkgs) {
-                            launch {
-                                val pkg = "org.jellyfin.androidtv"
-                                val items = previews.load(packageName = pkg)
-                                prewarmCardThumbnails(items)
+                        val tvProviderPrewarmTargets = listOf(
+                            "org.jellyfin.androidtv",
+                            "com.google.android.youtube.tv",
+                        )
+                        for (pkg in tvProviderPrewarmTargets) {
+                            if (pkg in installedPkgs) {
+                                launch {
+                                    val items = previews.load(packageName = pkg)
+                                    prewarmCardThumbnails(items)
+                                }
                             }
                         }
                         if (tmdbKey.isNotBlank()) {
@@ -199,6 +219,27 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                 }
+        }
+
+        // Limpieza de APKs residuales y comprobación OTA (1 vez por reinicio a los 5 min de encendido,
+        // siempre tras el primer frame + ventana de calma post-arranque para 0 interferencia en Cold Start y benchmarks).
+        viewModelScope.launch(SupervisorJob()) {
+            firstFrameReady.first { it }
+            val delayMs = (OtaUpdateRepository.BOOT_DELAY_MS - SystemClock.elapsedRealtime())
+                .coerceAtLeast(OTA_POST_LAUNCH_QUIET_MS)
+            delay(delayMs)
+            ota.cleanupResidualApks()
+            networkOnline.first { it }
+            val result = ota.checkOncePerBoot(
+                installedVersionName = BuildConfig.VERSION_NAME,
+                installedVersionCode = BuildConfig.VERSION_CODE,
+            )
+            if (result != null) {
+                // Espera a que el usuario no esté en medio de una ráfaga D-Pad antes de mostrar el modal.
+                val idleWait = dev.azagra.tvlauncher.ui.InputActivity.remainingIdleMs()
+                if (idleWait > 0L) delay(idleWait)
+                _otaDialogState.value = OtaDialogUiState(result = result, phase = OtaDialogPhase.Prompt)
+            }
         }
 
         // Ticker ligero de 6 horas activo ÚNICAMENTE en primer plano (0 despertares en reposo, 0 escrituras NAND).
@@ -293,6 +334,8 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             sectionSubtitle = subtitle,
             items = items,
             usePosterCollageWallpaper = previews.isJellyfinPackage(pkg),
+            fallbackBanner = app?.banner,
+            isTmdbCatalog = pkg in previews.tmdbSupportedPackages() && items.any { it.backdropUrl.isNotBlank() },
         )
     } else {
         AppHomePreviewState.AmbientBrandOnly(
@@ -308,12 +351,13 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         val appCtx = getApplication<Application>()
         val loader = SingletonImageLoader.get(appCtx)
         items.take(5).forEach { item ->
-            if (item.backdropUrl.isNotBlank()) {
+            val cardImageUrl = item.backdropUrl.ifBlank { item.posterUrl.orEmpty() }
+            if (cardImageUrl.isNotBlank()) {
                 val req = ImageRequest.Builder(appCtx)
-                    .data(item.backdropUrl)
+                    .data(cardImageUrl)
                     .bitmapConfig(Bitmap.Config.RGB_565)
                     .allowHardware(true)
-                    .size(480, 270)
+                    .size(396, 224)
                     .build()
                 loader.enqueue(req)
             }
@@ -453,6 +497,86 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearMessage() = local.update { it.copy(message = null) }
 
+    // --- Actualizador OTA ---
+    fun startOtaDownload(useStableOption: Boolean) {
+        val current = _otaDialogState.value ?: return
+        val target = if (useStableOption) {
+            current.result.stableSwitchOption ?: return
+        } else {
+            current.result.primaryUpdate
+        }
+        if (otaDownloadJob?.isActive == true) return
+        downloadedOtaApk = null
+        otaDownloadJob = viewModelScope.launch {
+            _otaDialogState.value = current.copy(
+                phase = OtaDialogPhase.Downloading(target, 0L, target.apkSizeBytes),
+            )
+            val file = ota.downloadApk(target) { downloaded, total ->
+                val cur = _otaDialogState.value ?: return@downloadApk
+                _otaDialogState.value = cur.copy(
+                    phase = OtaDialogPhase.Downloading(target, downloaded, total),
+                )
+            }
+            if (file == null) {
+                val cur = _otaDialogState.value ?: return@launch
+                _otaDialogState.value = cur.copy(
+                    phase = OtaDialogPhase.Error(target, "network"),
+                )
+                return@launch
+            }
+            downloadedOtaApk = file
+            _otaDialogState.value = current.copy(phase = OtaDialogPhase.Installing(target))
+            when (val res = ota.launchInstaller(getApplication(), file)) {
+                OtaInstallResult.Launched -> {
+                    // Mantiene el indicador ondulado mientras el instalador del sistema toma el foco.
+                }
+                OtaInstallResult.PermissionRequired -> {
+                    _otaDialogState.value = current.copy(phase = OtaDialogPhase.PermissionRequired(target))
+                }
+                is OtaInstallResult.Failed -> {
+                    _otaDialogState.value = current.copy(phase = OtaDialogPhase.Error(target, res.reason))
+                }
+            }
+        }
+    }
+
+    fun retryOtaInstall() {
+        val current = _otaDialogState.value ?: return
+        val file = downloadedOtaApk?.takeIf { it.exists() }
+        val target = when (val phase = current.phase) {
+            is OtaDialogPhase.PermissionRequired -> phase.release
+            is OtaDialogPhase.Error -> phase.release
+            else -> current.result.primaryUpdate
+        }
+        if (file == null) {
+            startOtaDownload(useStableOption = target == current.result.stableSwitchOption)
+            return
+        }
+        _otaDialogState.value = current.copy(phase = OtaDialogPhase.Installing(target))
+        when (val res = ota.launchInstaller(getApplication(), file)) {
+            OtaInstallResult.Launched -> Unit
+            OtaInstallResult.PermissionRequired -> {
+                _otaDialogState.value = current.copy(phase = OtaDialogPhase.PermissionRequired(target))
+            }
+            is OtaInstallResult.Failed -> {
+                _otaDialogState.value = current.copy(phase = OtaDialogPhase.Error(target, res.reason))
+            }
+        }
+    }
+
+    fun dismissOtaDialog() {
+        val current = _otaDialogState.value ?: return
+        otaDownloadJob?.cancel()
+        otaDownloadJob = null
+        _otaDialogState.value = null
+        viewModelScope.launch {
+            ota.markDismissed(
+                installedVersionName = BuildConfig.VERSION_NAME,
+                remoteVersionTag = current.result.primaryUpdate.tagName,
+            )
+        }
+    }
+
     // --- Modo mover ---
     fun startMoving(app: TvAppInfo) {
         TvDiagLog.action("startMoving", "pkg=${app.packageName} label=${app.label}")
@@ -575,5 +699,6 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private companion object {
         const val COLD_FETCH_DEBOUNCE_MS = 80L
         const val CATALOG_EXPIRY_CHECK_INTERVAL_MS = 15 * 60 * 1000L // 15 min solo en primer plano
+        const val OTA_POST_LAUNCH_QUIET_MS = 20_000L // ventana de calma tras abrir el launcher (0 impacto en Cold Start)
     }
 }
