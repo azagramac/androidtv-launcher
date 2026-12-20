@@ -100,7 +100,9 @@ import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.data.IconContainerStyle
 import dev.azagra.tvlauncher.data.TvAppInfo
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val CARD_WIDTH = 156.dp
 private val CARD_HEIGHT = 88.dp
@@ -118,11 +120,24 @@ internal fun clearCardGlowCache() {
     cardGlowCache.evictAll()
 }
 
-private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap {
+private fun cardGlowCacheKey(primaryColor: Color, secondaryColor: Color, cornerDp: Float): Long {
     val pArgb = primaryColor.toArgb()
     val sArgb = secondaryColor.toArgb()
-    val key = ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
-    cardGlowCache.get(key)?.let { return it }
+    return ((pArgb.toLong() shl 32) or (sArgb.toLong() and 0xFFFFFFFFL)) xor (cornerDp.toInt().toLong() shl 48)
+}
+
+private fun peekCardGlow(primaryColor: Color, secondaryColor: Color, cornerDp: Float): ImageBitmap? =
+    cardGlowCache.get(cardGlowCacheKey(primaryColor, secondaryColor, cornerDp))
+
+private suspend fun bakeCardGlowIfNeeded(
+    primaryColor: Color,
+    secondaryColor: Color,
+    cornerDp: Float,
+): ImageBitmap = withContext(Dispatchers.Default) {
+    val pArgb = primaryColor.toArgb()
+    val sArgb = secondaryColor.toArgb()
+    val key = cardGlowCacheKey(primaryColor, secondaryColor, cornerDp)
+    cardGlowCache.get(key)?.let { return@withContext it }
 
     val w = 96
     val h = 64
@@ -189,7 +204,7 @@ private fun getOrBakeCardGlow(primaryColor: Color, secondaryColor: Color, corner
         bmp.asImageBitmap()
     }
     cardGlowCache.put(key, out)
-    return out
+    out
 }
 
 /**
@@ -270,7 +285,7 @@ fun AppDockCard(
     idleBorderColor: Color = TvColors.SubtleBorder,
 ) {
     val cornerDp = style.cornerDp.dp
-    val shape = RoundedCornerShape(cornerDp)
+    val shape = remember(cornerDp) { RoundedCornerShape(cornerDp) }
     var isFocused by remember { mutableStateOf(false) }
     var lastLongClickAt by remember { mutableLongStateOf(0L) }
     val active = isFocused || isMoving
@@ -285,6 +300,15 @@ fun AppDockCard(
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 340f),
         label = "dockCardGlow",
     )
+    var glowBitmap by remember(primaryColor, secondaryColor, cornerDp) {
+        mutableStateOf(peekCardGlow(primaryColor, secondaryColor, cornerDp.value))
+    }
+    // Solo hornea el halo cuando la tarjeta está activa (enfocada/moviéndose): evita 7 horneados simultáneos en Cold Start.
+    LaunchedEffect(active, primaryColor, secondaryColor, cornerDp) {
+        if (active && glowBitmap == null) {
+            glowBitmap = bakeCardGlowIfNeeded(primaryColor, secondaryColor, cornerDp.value)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -299,10 +323,9 @@ fun AppDockCard(
             modifier = Modifier
                 .size(width = CARD_WIDTH, height = CARD_HEIGHT)
                 .drawWithCache {
-                    // Halo SDF redondeado pre-horneado en textura HARDWARE: 1 solo blit bilineal por frame (0 shaders en GPU).
+                    // Halo SDF redondeado horneado fuera del hilo UI (Dispatchers.Default): 0 ms de bloqueo en draw.
                     val spreadX = GLOW_SPREAD_X_DP.dp.toPx().toInt()
                     val spreadY = GLOW_SPREAD_Y_DP.dp.toPx().toInt()
-                    val glowBitmap = getOrBakeCardGlow(primaryColor, secondaryColor, cornerDp.value)
                     val glowOffset = IntOffset(-spreadX, -spreadY)
                     val glowSize = IntSize(size.width.toInt() + spreadX * 2, size.height.toInt() + spreadY * 2)
 
@@ -320,9 +343,10 @@ fun AppDockCard(
 
                     onDrawWithContent {
                         val g = glowStrength.value
-                        if (g > 0.01f) {
+                        val glow = glowBitmap
+                        if (g > 0.01f && glow != null) {
                             drawImage(
-                                image = glowBitmap,
+                                image = glow,
                                 dstOffset = glowOffset,
                                 dstSize = glowSize,
                                 alpha = g,
@@ -383,6 +407,7 @@ fun AppDockCard(
                     focusedContainerColor = CardBaseDark,
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                glow = ClickableSurfaceDefaults.glow(),
                 border = ClickableSurfaceDefaults.border(
                     border = Border.None,
                     focusedBorder = Border.None,
@@ -401,7 +426,12 @@ fun AppDockCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Brush.linearGradient(listOf(TvColors.Surface3, TvColors.Surface1))),
+                                .drawWithCache {
+                                    val fallbackBrush = Brush.linearGradient(
+                                        listOf(TvColors.Surface3, TvColors.Surface1),
+                                    )
+                                    onDrawBehind { drawRect(fallbackBrush) }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             val icon = app.icon

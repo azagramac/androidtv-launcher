@@ -58,6 +58,8 @@ sealed interface AppHomePreviewState {
         val sectionSubtitle: String,
         val items: List<PreviewMediaItem>,
         val usePosterCollageWallpaper: Boolean = false,
+        val fallbackBanner: ImageBitmap? = null,
+        val isTmdbCatalog: Boolean = false,
     ) : AppHomePreviewState
 
     /** Apps sin feed (YouTube sin sesión, TDT Spain, TV Live, Play Store) */

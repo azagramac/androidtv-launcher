@@ -1,7 +1,6 @@
 package dev.azagra.tvlauncher.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,7 +74,6 @@ import kotlinx.coroutines.flow.StateFlow
 private val CAROUSEL_CARD_WIDTH = 198.dp
 private val CAROUSEL_CARD_HEIGHT = 112.dp
 private const val CONTENT_TRANSITION_MS = 120
-private const val CONTENT_SWITCH_START_ALPHA = 0.72f
 private const val MIN_FOCUSABLE_ALPHA = 0.25f
 
 /**
@@ -159,43 +156,16 @@ fun ContextualContentRow(
     // Estado de scroll horizontal independiente por app (persiste incluso al pasar por apps sin contenido).
     val listStates = remember { HashMap<String, LazyListState>() }
 
+    // Fast-path síncrono de 0 ms desde caché RAM (sin debounce intermedio ni graphicsLayer alpha offscreen).
     val rich = (previewState.preview as? AppHomePreviewState.RichContent)
         ?.takeIf { it.items.isNotEmpty() }
-
-    val contentAlpha = remember { Animatable(if (rich != null) 1f else 0f) }
-    val renderedPkg = remember { mutableStateOf(rich?.packageName) }
 
     // Sincroniza el estado activo del controlador determinista de foco en cada recomposición.
     focusController.activePackage = rich?.packageName
     focusController.activeItems = rich?.items.orEmpty()
-    focusController.currentAlphaProvider = {
-        if (rich == null) {
-            0f
-        } else if (renderedPkg.value != rich.packageName) {
-            if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
-        } else {
-            contentAlpha.value
-        }
-    }
+    focusController.currentAlphaProvider = { if (rich != null) 1f else 0f }
     if (rich == null) {
         focusController.activeListState = null
-    }
-
-    LaunchedEffect(rich?.packageName) {
-        if (rich != null) {
-            val startAlpha = if (renderedPkg.value == null) 0f else CONTENT_SWITCH_START_ALPHA
-            if (renderedPkg.value != rich.packageName) {
-                contentAlpha.snapTo(startAlpha)
-                renderedPkg.value = rich.packageName
-            }
-            contentAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = CONTENT_TRANSITION_MS, easing = FastOutSlowInEasing),
-            )
-        } else {
-            renderedPkg.value = null
-            contentAlpha.snapTo(0f)
-        }
     }
 
     Box(
@@ -210,17 +180,9 @@ fun ContextualContentRow(
             }
             focusController.activeListState = listState
 
+            // Sin graphicsLayer { alpha < 1f } ni FBO offscreen: 0 saveLayer en RenderThread durante cambios de foco.
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val pendingPkgSwitch = renderedPkg.value != rich.packageName
-                        alpha = when {
-                            pendingPkgSwitch && renderedPkg.value == null -> 0f
-                            pendingPkgSwitch -> CONTENT_SWITCH_START_ALPHA
-                            else -> contentAlpha.value
-                        }
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 Column(modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp)) {
@@ -245,41 +207,38 @@ fun ContextualContentRow(
                 }
 
                 CompositionLocalProvider(LocalBringIntoViewSpec provides TvSmoothBringIntoViewSpec) {
-                    // Aislar LazyRow por packageName evita que cambiar de LazyListState corrompa nodos de foco internos.
-                    key(rich.packageName) {
-                        LazyRow(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            itemsIndexed(rich.items, key = { _, item -> item.id }) { _, item ->
-                                val mountKey = "${rich.packageName}|${item.id}"
-                                val cardRequester = remember(mountKey) { FocusRequester() }
+                    LazyRow(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(rich.items, key = { _, item -> "${rich.packageName}|${item.id}" }) { _, item ->
+                            val mountKey = "${rich.packageName}|${item.id}"
+                            val cardRequester = remember(mountKey) { FocusRequester() }
+                            focusController.mountedRequesters[mountKey] = cardRequester
+                            DisposableEffect(mountKey) {
                                 focusController.mountedRequesters[mountKey] = cardRequester
-                                DisposableEffect(mountKey) {
-                                    focusController.mountedRequesters[mountKey] = cardRequester
-                                    onDispose {
-                                        if (focusController.mountedRequesters[mountKey] === cardRequester) {
-                                            focusController.mountedRequesters.remove(mountKey)
-                                        }
+                                onDispose {
+                                    if (focusController.mountedRequesters[mountKey] === cardRequester) {
+                                        focusController.mountedRequesters.remove(mountKey)
                                     }
                                 }
-                                MediaPreviewCard(
-                                    item = item,
-                                    retryTick = previewState.imageRetryTick,
-                                    accentColor = accentColor,
-                                    upFocus = upFocus,
-                                    downFocus = downFocus,
-                                    onNavigateUp = onNavigateUpToTopBar,
-                                    onNavigateDown = onNavigateDownToDock,
-                                    onFocused = {
-                                        focusController.lastFocusedIdByPkg[rich.packageName] = item.id
-                                        onItemFocused(item)
-                                    },
-                                    onClick = { onItemClick(item) },
-                                    modifier = Modifier.focusRequester(cardRequester),
-                                )
                             }
+                            MediaPreviewCard(
+                                item = item,
+                                retryTick = previewState.imageRetryTick,
+                                accentColor = accentColor,
+                                upFocus = upFocus,
+                                downFocus = downFocus,
+                                onNavigateUp = onNavigateUpToTopBar,
+                                onNavigateDown = onNavigateDownToDock,
+                                onFocused = {
+                                    focusController.lastFocusedIdByPkg[rich.packageName] = item.id
+                                    onItemFocused(item)
+                                },
+                                onClick = { onItemClick(item) },
+                                modifier = Modifier.focusRequester(cardRequester),
+                            )
                         }
                     }
                 }
@@ -312,12 +271,13 @@ private fun MediaPreviewCard(
         label = "mediaCardScale",
     )
 
-    val request = remember(item.backdropUrl) {
+    val cardImageUrl = item.backdropUrl.ifBlank { item.posterUrl.orEmpty() }
+    val request = remember(cardImageUrl) {
         ImageRequest.Builder(context)
-            .data(item.backdropUrl)
+            .data(cardImageUrl)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
-            .size(480, 270)
+            .size(396, 224)
             .build()
     }
 
@@ -367,6 +327,7 @@ private fun MediaPreviewCard(
                 focusedContainerColor = TvColors.Surface3,
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+            glow = ClickableSurfaceDefaults.glow(),
             border = ClickableSurfaceDefaults.border(
                 border = Border(BorderStroke(1.dp, TvColors.SubtleBorder), shape = shape),
                 focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),

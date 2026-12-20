@@ -18,10 +18,14 @@ import android.util.LruCache
 import androidx.tvprovider.media.tv.TvContractCompat
 import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.TvDiagLog
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -55,12 +59,16 @@ class TvPreviewRepository(context: Context) {
     val invalidations: SharedFlow<Unit> = _invalidations
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tvProviderTrackedPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var observer: ContentObserver? = null
+    private var observerDiffJob: Job? = null
+
     private val pendingInvalidationRunnable = Runnable {
-        cache.evictAll()
-        ramLoadedAtElapsedMs.clear()
-        refreshBackoffUntilElapsedMs.clear()
-        _invalidations.tryEmit(Unit)
+        observerDiffJob?.cancel()
+        observerDiffJob = observerScope.launch {
+            refreshTvProviderSilentDiff()
+        }
     }
 
     private fun scheduleDebouncedInvalidation() {
@@ -68,11 +76,43 @@ class TvPreviewRepository(context: Context) {
         mainHandler.postDelayed(pendingInvalidationRunnable, OBSERVER_DEBOUNCE_MS)
     }
 
+    /**
+     * Re-consulta en Dispatchers.IO solo los paquetes procedentes de TvProvider y emite invalidación
+     * únicamente si la lista ha cambiado realmente (evita parpadeos y repintados en ráfagas post-arranque).
+     */
+    private fun refreshTvProviderSilentDiff() {
+        if (tvProviderDenied) return
+        val tracked = tvProviderTrackedPackages.toList()
+        if (tracked.isEmpty()) return
+
+        var anyChanged = false
+        for (pkg in tracked) {
+            val fresh = queryTvProviderSafely(pkg)
+            val current = cache.get(pkg)
+            if (current == null || !samePreviewList(current, fresh)) {
+                val isDynamic = isJellyfinPackage(pkg)
+                if (fresh.isNotEmpty() || !isDynamic) {
+                    cache.put(pkg, fresh)
+                    if (isDynamic && fresh.isNotEmpty()) {
+                        ramLoadedAtElapsedMs[pkg] = SystemClock.elapsedRealtime()
+                    }
+                } else {
+                    cache.remove(pkg)
+                    ramLoadedAtElapsedMs.remove(pkg)
+                }
+                anyChanged = true
+            }
+        }
+        if (anyChanged) {
+            TvDiagLog.action("tvProviderDiff", "updated=true tracked=${tracked.size}")
+            _invalidations.tryEmit(Unit)
+        }
+    }
+
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (observer != null) return
-            // El usuario puede haber cambiado el ajuste dentro de Jellyfin mientras no observábamos.
-            onTvListingsChanged()
+            // Mantiene intacta la caché en RAM al volver de otras apps (0 IPCs y 0 parpadeos).
             val o = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
                     scheduleDebouncedInvalidation()
@@ -86,6 +126,8 @@ class TvPreviewRepository(context: Context) {
             observer = o
         } else {
             mainHandler.removeCallbacks(pendingInvalidationRunnable)
+            observerDiffJob?.cancel()
+            observerDiffJob = null
             observer?.let { runCatching { resolver.unregisterContentObserver(it) } }
             observer = null
         }
@@ -204,41 +246,32 @@ class TvPreviewRepository(context: Context) {
         cache.get(cacheKey)?.let { return@withContext it }
 
         var initialAgeMs = 0L
+        var usedTvProvider = false
+        val hasTmdbProvider = tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null
+
         val items = runCatching {
-            // Aislamos TvProvider en su propio runCatching para que SecurityException en Android 14
-            // nunca aborte TMDB ni bloquee otras apps.
-            val fromTvProvider = if (tvProviderDenied) {
-                emptyList()
-            } else {
-                runCatching {
-                    if (isJellyfinPackage(packageName)) {
-                        val watchNext = queryWatchNext(packageName)
-                        val latest = queryPreview(packageName, MAX_ITEMS, jellyfinLatest = true)
-                        (watchNext + latest)
-                            .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
-                            .take(MAX_ITEMS)
-                    } else {
-                        val watchNext = queryWatchNext(packageName)
-                        watchNext + queryPreview(packageName, MAX_ITEMS - watchNext.size)
-                    }
-                }.onFailure { err ->
-                    TvDiagLog.action("tvProviderError", "pkg=$packageName ${err.javaClass.simpleName}: ${err.message}")
-                    if (err is SecurityException) {
-                        tvProviderDenied = true
-                        TvDiagLog.action("tvProviderDenied", "Android 14 restricts TvProvider; using modular providers")
-                    }
-                }.getOrDefault(emptyList())
-            }
-            when {
-                fromTvProvider.isNotEmpty() -> fromTvProvider
-                tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> {
-                    val (tmdbItems, ageMs) = tmdb.loadWithAge(packageName, tmdbApiKey)
+            if (hasTmdbProvider) {
+                // Prioridad de TMDB sobre TvProvider para Prime Video, Disney+, Netflix, HBO/Max:
+                // garantiza backdrops 16:9 limpios y rotación automática cada 10 s.
+                val (tmdbItems, ageMs) = tmdb.loadWithAge(packageName, tmdbApiKey)
+                if (tmdbItems.isNotEmpty()) {
                     initialAgeMs = ageMs
                     tmdbItems
+                } else {
+                    usedTvProvider = true
+                    queryTvProviderSafely(packageName)
                 }
-                else -> emptyList()
+            } else {
+                usedTvProvider = true
+                queryTvProviderSafely(packageName)
             }
         }.getOrDefault(emptyList())
+
+        if (usedTvProvider && (items.isNotEmpty() || isJellyfinPackage(packageName))) {
+            tvProviderTrackedPackages.add(packageName)
+        } else if (!usedTvProvider) {
+            tvProviderTrackedPackages.remove(packageName)
+        }
 
         TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
         // Cacheamos también emptyList() en RAM para apps sin feed (YouTube, TDT Spain, TV, Spotify, Play Store)
@@ -252,6 +285,24 @@ class TvPreviewRepository(context: Context) {
             }
         }
         items
+    }
+
+    private fun queryTvProviderSafely(packageName: String): List<PreviewMediaItem> {
+        if (tvProviderDenied) return emptyList()
+        return runCatching {
+            if (isJellyfinPackage(packageName)) {
+                queryJellyfin(packageName)
+            } else {
+                val watchNext = queryWatchNext(packageName)
+                watchNext + queryPreview(packageName, MAX_ITEMS - watchNext.size)
+            }
+        }.onFailure { err ->
+            TvDiagLog.action("tvProviderError", "pkg=$packageName ${err.javaClass.simpleName}: ${err.message}")
+            if (err is SecurityException) {
+                tvProviderDenied = true
+                TvDiagLog.action("tvProviderDenied", "Android 14 restricts TvProvider; using modular providers")
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun sectionTexts(packageName: String, appLabel: String): Pair<String, String> =
@@ -281,46 +332,74 @@ class TvPreviewRepository(context: Context) {
                 toPreviewItem(pkg, prefix = "wn")
         }.sortedByDescending { it.first }.take(MAX_ITEMS).map { it.second }
 
+    private fun queryJellyfin(pkg: String): List<PreviewMediaItem> {
+        val watchNextCandidates = queryOwnedBy(TvContractCompat.WatchNextPrograms.CONTENT_URI, WATCH_NEXT_PROJECTION, pkg) {
+            val item = toPreviewItem(pkg, prefix = "wn")
+            JellyfinCandidate(
+                programType = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1),
+                isWatchNext = true,
+                hasProgress = item.playbackProgress != null,
+                weight = 0,
+                id = longOrDefault(BaseColumns._ID, 0L),
+                engagementTimeMs = longOrDefault(TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, 0L),
+                item = item,
+            )
+        }
+
+        var rawPreviewCount = 0
+        val previewCandidates = queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
+            rawPreviewCount++
+            val item = toPreviewItem(pkg, prefix = "pr")
+            JellyfinCandidate(
+                programType = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1),
+                isWatchNext = false,
+                hasProgress = item.playbackProgress != null,
+                weight = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
+                id = longOrDefault(BaseColumns._ID, 0L),
+                engagementTimeMs = 0L,
+                item = item,
+            )
+        }
+
+        val combined = watchNextCandidates + previewCandidates
+        val movieCount = combined.count { it.programType == TvContractCompat.PreviewPrograms.TYPE_MOVIE }
+        val seriesCount = combined.count { it.programType in JELLYFIN_SERIES_TYPES }
+        val discardedTypes = combined
+            .filter {
+                it.programType != TvContractCompat.PreviewPrograms.TYPE_MOVIE &&
+                    it.programType !in JELLYFIN_SERIES_TYPES
+            }
+            .groupingBy { it.programType }
+            .eachCount()
+            .entries
+            .sortedBy { it.key }
+            .joinToString(",") { "${it.key}:${it.value}" }
+            .ifEmpty { "none" }
+        val result = sortJellyfinCandidates(combined, MAX_ITEMS)
+
+        TvDiagLog.action(
+            "jellyfinScan",
+            "pkg=$pkg raw=$rawPreviewCount watchNext=${watchNextCandidates.size} movies=$movieCount series=$seriesCount types=$discardedTypes final=${result.size}",
+        )
+        return result
+    }
+
     private fun queryPreview(
         pkg: String,
         limit: Int,
-        jellyfinLatest: Boolean = false,
     ): List<PreviewMediaItem> {
         if (limit <= 0) return emptyList()
         // No se exige `browsable`: eso solo indica qué filas muestra el launcher de Google.
-        val wantedChannelIds: Set<Long>? = if (jellyfinLatest) {
-            null
-        } else {
-            val channelIds = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, CHANNEL_PROJECTION, pkg) {
-                longOrDefault(BaseColumns._ID, -1L)
-            }.filter { it >= 0L }
-            TvDiagLog.action("tvChannels", "pkg=$pkg total=${channelIds.size} used=${channelIds.size}")
-            if (channelIds.isEmpty()) return emptyList()
-            channelIds.toHashSet()
-        }
+        val channelIds = queryOwnedBy(TvContractCompat.Channels.CONTENT_URI, CHANNEL_PROJECTION, pkg) {
+            longOrDefault(BaseColumns._ID, -1L)
+        }.filter { it >= 0L }
+        TvDiagLog.action("tvChannels", "pkg=$pkg total=${channelIds.size} used=${channelIds.size}")
+        if (channelIds.isEmpty()) return emptyList()
+        val wantedChannelIds = channelIds.toHashSet()
 
-        var rawCount = 0
-        var matchedTypeCount = 0
         val candidates = queryOwnedBy(TvContractCompat.PreviewPrograms.CONTENT_URI, PREVIEW_PROJECTION, pkg) {
-            rawCount++
-            val programType = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_TYPE, -1)
-            // En novedades de Jellyfin solo pasan películas y series: nunca música ni bibliotecas.
-            val typeAllowed = !jellyfinLatest ||
-                programType in setOf(
-                    TvContractCompat.PreviewPrograms.TYPE_MOVIE,
-                    TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
-                )
-            if (typeAllowed && (wantedChannelIds == null ||
-                    longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wantedChannelIds)
-            ) {
-                matchedTypeCount++
-                val mediaPriority = if (jellyfinLatest && programType == TvContractCompat.PreviewPrograms.TYPE_MOVIE) {
-                    1
-                } else {
-                    0
-                }
+            if (longOrDefault(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID, -1L) in wantedChannelIds) {
                 PreviewCandidate(
-                    mediaPriority = mediaPriority,
                     weight = intOrDefault(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT, 0),
                     id = longOrDefault(BaseColumns._ID, 0L),
                     item = toPreviewItem(pkg, prefix = "pr"),
@@ -330,35 +409,16 @@ class TvPreviewRepository(context: Context) {
             }
         }.filterNotNull()
 
-        val ordered = if (jellyfinLatest) {
-            candidates.sortedWith(
-                compareByDescending<PreviewCandidate> { it.mediaPriority }
-                    .thenByDescending { it.weight }
-                    .thenByDescending { it.id },
-            )
-        } else {
-            candidates.sortedWith(
-                compareByDescending<PreviewCandidate> { it.weight }
-                    .thenBy { it.id },
-            )
-        }
-
-        val result = ordered
+        return candidates.sortedWith(
+            compareByDescending<PreviewCandidate> { it.weight }
+                .thenBy { it.id },
+        )
             .map { it.item }
             .distinctBy { it.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: it.id }
             .take(limit)
-
-        if (jellyfinLatest) {
-            TvDiagLog.action(
-                "jellyfinScan",
-                "pkg=$pkg raw=$rawCount matchedType=$matchedTypeCount final=${result.size}",
-            )
-        }
-        return result
     }
 
     private data class PreviewCandidate(
-        val mediaPriority: Int,
         val weight: Int,
         val id: Long,
         val item: PreviewMediaItem,
@@ -383,7 +443,8 @@ class TvPreviewRepository(context: Context) {
             packageName = pkg,
             title = title,
             subtitle = subtitle,
-            backdropUrl = thumbnail ?: poster.orEmpty(),
+            // Nunca usar miniaturas/pósteres de TvProvider como backdrop a pantalla completa (contienen texto promocional).
+            backdropUrl = "",
             posterUrl = poster ?: thumbnail,
             deepLinkUri = intentUri?.let { runCatching { it.toUri() }.getOrNull() },
             playbackProgress = progress(pos, dur),
@@ -464,15 +525,90 @@ class TvPreviewRepository(context: Context) {
             TvContractCompat.PreviewPrograms.COLUMN_WEIGHT,
             TvContractCompat.PreviewPrograms.COLUMN_RELEASE_DATE,
         )
-        private val WATCH_NEXT_PROJECTION = CARD_COLUMNS +
-            TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
+        private val WATCH_NEXT_PROJECTION = CARD_COLUMNS + arrayOf(
+            TvContractCompat.PreviewPrograms.COLUMN_TYPE,
+            TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
+        )
 
         const val RAM_CATALOG_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas de TTL por packageName en RAM
         private const val REFRESH_RETRY_BACKOFF_MS = 15 * 60 * 1000L // 15 min si falla un refresco periódico
-        private const val OBSERVER_DEBOUNCE_MS = 250L
+        private const val OBSERVER_DEBOUNCE_MS = 750L
         private const val MAX_ITEMS = 12
         private const val JELLYFIN_PKG = "org.jellyfin.androidtv"
         private const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
+        private val JELLYFIN_SERIES_TYPES = setOf(
+            TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
+            TvContractCompat.PreviewPrograms.TYPE_TV_SEASON,
+            TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE,
+        )
+
+        /** Candidato intermedio de Jellyfin para ordenación pura y testeable en JVM. */
+        internal data class JellyfinCandidate(
+            val programType: Int,
+            val isWatchNext: Boolean,
+            val hasProgress: Boolean,
+            val weight: Int,
+            val id: Long,
+            val engagementTimeMs: Long,
+            val item: PreviewMediaItem,
+            val dedupeKey: String = item.deepLinkUri?.toString()?.takeIf(String::isNotBlank) ?: item.id,
+        )
+
+        /**
+         * Ordena los candidatos de Jellyfin (WatchNext + PreviewPrograms):
+         *  - Permite películas (TYPE_MOVIE) y bloque de series (TYPE_TV_SERIES, TYPE_TV_SEASON, TYPE_TV_EPISODE).
+         *  - En WatchNext prioriza películas o elementos con progreso real (descarta series/episodios sin progreso).
+         *  - Películas siempre por delante del bloque de series; dentro del mismo bloque, WatchNext con progreso,
+         *    luego weight descendente, engagementTimeMs descendente e _ID descendente.
+         */
+        internal fun sortJellyfinCandidates(
+            candidates: List<JellyfinCandidate>,
+            limit: Int = MAX_ITEMS,
+        ): List<PreviewMediaItem> {
+            if (limit <= 0 || candidates.isEmpty()) return emptyList()
+            return candidates.asSequence()
+                .filter { c ->
+                    when (c.programType) {
+                        TvContractCompat.PreviewPrograms.TYPE_MOVIE -> true
+                        in JELLYFIN_SERIES_TYPES -> !c.isWatchNext || c.hasProgress
+                        else -> false
+                    }
+                }
+                .sortedWith(
+                    compareByDescending<JellyfinCandidate> {
+                        if (it.programType == TvContractCompat.PreviewPrograms.TYPE_MOVIE) 1 else 0
+                    }
+                        .thenByDescending { if (it.isWatchNext && it.hasProgress) 1 else 0 }
+                        .thenByDescending { it.weight }
+                        .thenByDescending { it.engagementTimeMs }
+                        .thenByDescending { it.id },
+                )
+                .distinctBy { it.dedupeKey }
+                .map { it.item }
+                .take(limit)
+                .toList()
+        }
+
+        /** Comparación ligera de firma para evitar invalidaciones y parpadeos si los datos no han cambiado. */
+        internal fun samePreviewList(
+            a: List<PreviewMediaItem>,
+            b: List<PreviewMediaItem>,
+        ): Boolean {
+            if (a.size != b.size) return false
+            for (i in a.indices) {
+                val x = a[i]
+                val y = b[i]
+                if (x.id != y.id ||
+                    x.title != y.title ||
+                    x.posterUrl != y.posterUrl ||
+                    x.playbackProgress != y.playbackProgress ||
+                    x.deepLinkUri != y.deepLinkUri
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
 
         /** Función pura verificable por tests unitarios para la expiración de 6 horas en caché RAM. */
         internal fun isCatalogAgeExpired(

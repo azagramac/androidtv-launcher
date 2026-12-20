@@ -9,6 +9,7 @@ import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import dev.azagra.tvlauncher.data.NetworkStatusRepository
+import dev.azagra.tvlauncher.data.OtaUpdateRepository
 import dev.azagra.tvlauncher.data.SystemClockRepository
 import dev.azagra.tvlauncher.data.TvAppRepository
 import dev.azagra.tvlauncher.data.TvPreviewRepository
@@ -27,6 +28,7 @@ class TvLauncherContainer(app: Application) {
     val previews = TvPreviewRepository(app)
     val network = NetworkStatusRepository(app)
     val clock = SystemClockRepository(app)
+    val ota = OtaUpdateRepository(app)
 
     @Volatile
     var isHomeVisible: Boolean = false
