@@ -87,23 +87,52 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 ## Verified Live Telemetry (Nokia Streaming Box 8010, `1920×1080 @ 60 Hz`)
 
-Measured via `tools/bench.py` (`dumpsys gfxinfo framestats`) under real ART **`speed-profile`**:
+Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`) under real ART **`speed-profile`**:
 
-| Metric (`dev.azagra.tvlauncher`) | Build 15 *(1080p shaders)* | `v1.0.1` B2 | `v1.1.0-testing.13` *(baseline)* | `v1.1.1` *(initial)* | **`v1.1.1` *(final median)*** | **`v1.1.1` *(R2 / R3)*** |
-|---|---:|---:|---:|---:|---:|---:|
-| **Cold start** | — | 306 ms | 287 ms | 375 ms | **294 ms** | — |
-| **Frames rendered (10 s)** | 261 | 509 | 595 | 586 | **554** | **555 / 554** |
-| **Janky frames** | 87.36% | 2.63% | 6.61% | 4.52% | **3.97%** | **3.96% / 3.97%** |
-| **Missed Vsync** | 140 | 0 | 2 | 1 | **0** | **0 / 0** |
-| **Slow bitmap uploads** | 1 | 0 | 1 | 0 | **0** | **2 / 0** |
-| **slow_ui_thread** | — | — | 28 | 18 | **14** | **14 / 13** |
-| **slow_issue_draw** | — | — | 30 | 22 | **20** | **20 / 16** |
-| **Total P50 / P90 / P95 / P99** | 85/121/133/150 | 20/23/26/53 | 23/36/53/109 | 20/34/42/85 | **20/30/36/69** | **21/30/36/69 / 20/28/34/61** |
-| **GPU P50 / P90 / P95 / P99** | >50 ms | 10/13/14/15 | 11/14/15/4950 | 10/14/18/4950 | **11/13/13/20** | **11/13/13/15 / 11/13/13/20** |
-| **GPU Memory** | — | 26.6 MB | 21.39 MB | 24.71 MB | **20.08 MB** | **20.08 / 21.57 MB** |
-| **Cached preview latency** | — | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** | **0–1 ms** |
+| Metric (`dev.azagra.tvlauncher`) | Build 15 *(shaders)* | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` *(initial)* | **`v1.1.1` *(R2 / R3)*** | Target |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | — | 306 ms | 287 ms | 375 ms | **294 ms** *(prev)* | ≤ 310 ms |
+| **Frames rendered (10 s burst)** | 261 | 509 | 595 | 586 | **558 / 546** | ≥ 500 |
+| **Janky frames** | 87.36% | 2.63% | 6.61% | 4.52% | **3.76% / 4.58%** | < 5.0% |
+| **Missed Vsync** | 140 | 0 | 2 | 1 | **0 / 1** | 0 |
+| **Slow bitmap uploads** | 1 | 0 | 1 | 0 | **0 / 0** | 0 |
+| **`slow_ui_thread`** | — | — | 28 | 18 | **12 / 18** | — |
+| **`slow_issue_draw`** | — | — | 30 | 22 | **15 / 21** | — |
+| **Total P50 / P90 / P95 / P99** | 85/121/133/150 | 20/23/26/53 | 23/36/53/109 | 20/34/42/85 | **20/29/34/73 / 20/28/32/69** | — |
+| **GPU P50 / P90 / P95 / P99** | >50 ms | 10/13/14/15 | 11/14/15/4950 | 10/14/18/4950 | **10/13/13/16 / 11/13/13/14** ✅ | ≤ 16.67 ms |
+| **GPU Memory** | — | 26.60 MB | 21.39 MB | 24.71 MB | **20.08 / 20.08 MB** ✅ | Low VRAM |
+| **Cached preview latency** | — | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
 
-> **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. In warm `framestats` bursts without `am force-stop`, `4950ms = 0` and `GPU P99 = 14 ms`.
+> **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. With the isolated `sw|...` Coil cache key and bounded Jellyfin collage fetch, `v1.1.1` eliminates the `4950 ms` bucket across all 3 series (`GPU P99 = 16 ms` in R2, `14 ms` in R3).
+
+### How to Reproduce the Benchmarks
+
+1. **Connect via ADB** and ensure the device has settled after boot (avoid background CPU spikes such as Jellyfin's `ImageProvider` indexing):
+   ```bash
+   adb connect <TV_BOX_IP>:5555
+   adb -s <TV_BOX_IP>:5555 shell top -n 1 -b | head -n 12
+   ```
+2. **Verify `speed-profile`** (right after `adb install -r`, ART resets to `verify`; Android 14 compiles automatically on idle, or you can trigger it for testing with `--compile`):
+   ```bash
+   adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 4 'Dexopt state'"
+   ```
+3. **Run the 3-series D-Pad burst benchmark** (5 s settle between runs so previous animations/IO never contaminate the next burst):
+   ```bash
+   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.1.json
+   # Add --compile right after an adb install -r if Dexopt shows `verify`:
+   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --compile --series 3 --settle 5 --out bench-v1.1.1.json
+   ```
+4. **Compare two runs side-by-side:**
+   ```bash
+   python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
+   ```
+5. **Verify `0.0 %` idle CPU** (on Home with no D-Pad input):
+   ```bash
+   adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher reset >/dev/null
+   sleep 8
+   adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher | grep -E "Total frames rendered|Janky frames"
+   adb -s <TV_BOX_IP>:5555 shell top -H -n 1 -b -p "$(adb -s <TV_BOX_IP>:5555 shell pidof dev.azagra.tvlauncher | tr -d '\r')" | head -n 12
+   ```
 
 ---
 

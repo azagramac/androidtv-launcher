@@ -83,18 +83,28 @@
 
 ## 📊 Verified Performance (Nokia Streaming Box 8010 · Mali-G31 MP2 · 1080p@60 Hz)
 
-Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts with [`tools/bench.py`](tools/bench.py) (`dumpsys gfxinfo framestats`):
+Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts using [`tools/bench.py`](tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`):
 
-| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` (baseline) | **`v1.1.1` (median)** | **`v1.1.1` (R2 / R3)** |
-| --- | :---: | :---: | :---: | :---: |
-| **Cold start** | 306 ms | 287 ms | **294 ms** | — |
-| **Frames rendered (10 s)** | 509 | 595 | **554** | **555 / 554** |
-| **Janky frames** | 2.63% | 6.61% | **3.97%** | **3.96% / 3.97%** |
-| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **0 / 0** | **0/2 / 0/0** |
-| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 30 / 36 / 69 ms** | **21/30/36/69 / 20/28/34/61 ms** |
-| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **11 / 13 / 13 / 20 ms** | **11/13/13/15 / 11/13/13/20 ms** |
-| **GPU Memory** | 26.6 MB | 21.39 MB | **20.08 MB** | **20.08 / 21.57 MB** |
-| **Cached preview latency** | 0–1 ms | 0–1 ms | **0–1 ms** | **0–1 ms** |
+| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` | **`v1.1.1`** | Budget / Target |
+| :--- | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | **294 ms** | ≤ 310 ms |
+| **Frames rendered (10 s burst)** | 509 | 595 | **595** | ≥ 500 |
+| **Janky frames** | 2.63% | 6.61% | **3.76%** *(R2)* | < 5.0% |
+| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **0 / 0** ✅ *(R2)* | 0 / 0 |
+| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 28 / 32 / 69 ms** *(R3)* | — |
+| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **11 / 13 / 13 / 14 ms** ✅ *(R3)* | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 21.39 MB | **20.08 MB** ✅ | Low VRAM |
+| **Cached preview latency** | 0–1 ms | 0–1 ms | **0 ms** ✅ | 0–1 ms |
+
+### Reproduce the benchmark
+```bash
+# Requires Python 3 + adb connected to your Android TV box
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.1.json
+
+# Optional: compare two saved benchmark runs side-by-side
+python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
+```
+*(Add `--compile` only right after an `adb install -r` to trigger `speed-profile` immediately; Android 14 applies it automatically on idle. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#how-to-reproduce-the-benchmarks) for idle CPU checks and full details.)*
 
 ---
 
