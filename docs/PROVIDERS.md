@@ -20,8 +20,26 @@ You no longer need to create or paste a Jellyfin API key in **Android TV Launche
 3. **Android TV Launcher** reads Jellyfin's `WatchNext` and `PreviewPrograms` entries natively and:
    - Displays the **"Recently added in Jellyfin"** carousel and the tilted diagonal poster collage (`-14°`).
    - Prioritizes **movies (`TYPE_MOVIE`)** ahead of **series, seasons, and episodes** (`TYPE_TV_SERIES`, `TYPE_TV_SEASON`, `TYPE_TV_EPISODE`).
+   - Preserves Jellyfin's `/Items/Latest` insertion order (**ascending `_ID`**, so the newest added movies appear first).
    - Keeps `WatchNext` entries with active playback progress (`playbackProgress != null`) and filters out unrelated types (such as music albums).
    - Preserves the RAM cache when returning from other apps and applies a **`750 ms` debounced silent diff** on `ContentObserver` updates (zero flicker).
+
+### Known Issue: `org.jellyfin.androidtv 0.20.2` (`versionCode 200299`) + Music Library
+When a **Music** library is included in a user's Jellyfin home-screen preferences, **`org.jellyfin.androidtv 0.20.2`** publishes the exact same 50 music albums across all three preview channels (`Últimos contenidos`, `Películas`, and `Nuevos episodios`) with `COLUMN_TYPE = 6` (`TYPE_CHANNEL`):
+- **Symptom in the launcher:** Only **4 series episodes** from `Siguiente` (`WatchNext` / `TYPE_TV_EPISODE`) appear, **0 movies** are shown, and `TvLauncherDiag` reports:
+  ```text
+  jellyfinScan | pkg=org.jellyfin.androidtv raw=157 watchNext=4 movies=0 series=8 types=6:153 final=4
+  ```
+- **Fix (in Jellyfin Web, no launcher changes needed):**
+  1. Open `http://<JELLYFIN_HOST>:8096/web/#/mypreferenceshome` (or **`≡` → Settings → Home**).
+  2. Locate the **Music** (`Música`) library and **uncheck** it from home-screen sections / latest media (keep **Movies** and **Shows** checked).
+  3. Click **Save**.
+  4. Force-close and reopen **Jellyfin** on the TV so `LeanbackChannelWorker` re-runs and refreshes `TvProvider`.
+- **Verified result on Nokia Streaming Box 8010 (`org.jellyfin.androidtv 0.20.2`):**
+  ```text
+  jellyfinScan | pkg=org.jellyfin.androidtv raw=111 watchNext=4 movies=96 series=17 types=6:2 final=12
+  ```
+  All **12 cards** populate immediately with the newest added movies first (and `types=6:2` leaves only the `Movies` and `Shows` library shortcuts in *My Media*).
 
 > [!NOTE]
 > If Jellyfin publishes no rows or the NAS is offline, the launcher falls back cleanly to the soft brand wallpaper (`AmbientBrandOnly`) without affecting Prime Video, Disney+, or any other app.

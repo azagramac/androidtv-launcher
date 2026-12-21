@@ -88,18 +88,18 @@ class JellyfinOrderingTest {
             isWatchNext = false,
             hasProgress = false,
             weight = 5,
-            id = 10L,
+            id = 25L,
             engagementTimeMs = 0L,
-            item = item("pr-10", "Older Movie"),
+            item = item("pr-25", "Older Movie"),
         )
         val newerMovie = JellyfinCandidate(
             programType = TvContractCompat.PreviewPrograms.TYPE_MOVIE,
             isWatchNext = false,
             hasProgress = false,
             weight = 5,
-            id = 25L,
+            id = 10L,
             engagementTimeMs = 0L,
-            item = item("pr-25", "Newer Movie"),
+            item = item("pr-10", "Newer Movie"),
         )
         val inProgressMovie = JellyfinCandidate(
             programType = TvContractCompat.PreviewPrograms.TYPE_MOVIE,

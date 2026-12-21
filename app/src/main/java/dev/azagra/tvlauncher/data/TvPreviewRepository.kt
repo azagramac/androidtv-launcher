@@ -559,7 +559,8 @@ class TvPreviewRepository(context: Context) {
          *  - Permite películas (TYPE_MOVIE) y bloque de series (TYPE_TV_SERIES, TYPE_TV_SEASON, TYPE_TV_EPISODE).
          *  - En WatchNext prioriza películas o elementos con progreso real (descarta series/episodios sin progreso).
          *  - Películas siempre por delante del bloque de series; dentro del mismo bloque, WatchNext con progreso,
-         *    luego weight descendente, engagementTimeMs descendente e _ID descendente.
+         *    luego weight descendente, engagementTimeMs descendente e _ID ascendente (Jellyfin inserta por
+         *    bulkInsert en orden /Items/Latest: el índice 0 / _ID más bajo es el añadido más recientemente).
          */
         internal fun sortJellyfinCandidates(
             candidates: List<JellyfinCandidate>,
@@ -581,7 +582,7 @@ class TvPreviewRepository(context: Context) {
                         .thenByDescending { if (it.isWatchNext && it.hasProgress) 1 else 0 }
                         .thenByDescending { it.weight }
                         .thenByDescending { it.engagementTimeMs }
-                        .thenByDescending { it.id },
+                        .thenBy { it.id },
                 )
                 .distinctBy { it.dedupeKey }
                 .map { it.item }
