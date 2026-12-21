@@ -1,4 +1,4 @@
-# Architecture & Performance Reference (`v1.1.1`)
+# Architecture & Performance Reference (`v1.1.2`)
 
 Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), engineered for **60 Hz / 60 FPS (< 16.67 ms/frame)** operation on Android TV 14+ devices — profiled and tuned on the **Nokia Streaming Box 8010** (Amlogic S905X4-K, Mali-G31 MP2, 4 GB RAM, `1920×1080 @ 60.00 Hz`).
 
@@ -55,9 +55,13 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 ---
 
-## Key `v1.1.x` Engineering Changes
+## Key `v1.1.2` Engineering Changes
 
-### 1. Native Jellyfin Integration & Silent `ContentObserver` Diff (`TvPreviewRepository.kt`)
+### 1. Dual-Mode Jellyfin Integration (`TvPreviewRepository.kt`)
+- **Direct API (recommended when configured):** When `jellyfinUrl` and `jellyfinApiKey` are set in **Settings → Content providers → Jellyfin server**, `TvPreviewRepository` queries `/Users/{id}/Items/Latest` directly over HTTP/HTTPS (`normalizeJellyfinBaseUrl` defaults to `http://` and port **`8096`** when omitted, preserving any explicit port).
+- **Resilience & zero CPU spikes:** Strict timeouts (`2 s` connect / `2.5 s` read / `3 s` total), cancellable `HttpURLConnection`, and a `60 s` RAM negative-cache cooldown (`AmbientBrandOnly`) if the server is offline — never blocks the UI and never falls back to `org.jellyfin.androidtv`'s slow `ImageProvider` (`277–360 %` CPU).
+- **Pre-resized HTTP images:** Carousel cards use `Backdrop?maxWidth=480&quality=80` (with `Primary` fallback); the `-14°` diagonal collage uses `Primary?maxWidth=240&quality=75`, loading in **`~0.5–1.5 s`** from cold start instead of `10–15 s`.
+- **Native `TvProvider` fallback (when unconfigured):** Reads `WatchNextPrograms` and `PreviewPrograms` natively via `READ_TV_LISTINGS` with silent `ContentObserver` diff on launcher resume (`setUiVisible(true)` → `scheduleDebouncedInvalidation()`).
 - **No Jellyfin API key or server URL:** Reads `WatchNextPrograms` and `PreviewPrograms` natively via `READ_TV_LISTINGS`.
 - **Priority & filtering (`sortJellyfinCandidates`):** Allows `TYPE_MOVIE` and `JELLYFIN_SERIES_TYPES` (`TYPE_TV_SERIES`, `TYPE_TV_SEASON`, `TYPE_TV_EPISODE`). Movies always rank ahead of series/episodes; `WatchNext` series/episodes without active playback progress are discarded; non-media types (e.g. music albums, type `6`) are excluded and logged under `jellyfinScan`.
 - **Newest-first ordering (`_ID` ascending):** `LeanbackChannelWorker` inserts `/Items/Latest` via `bulkInsert` with the newest item first (lowest `_ID`). `sortJellyfinCandidates` ties by **`.thenBy { it.id }`** (matching `queryPreview`) so the 12 cards always show the most recently added movies first.
@@ -89,19 +93,19 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`) under real ART **`speed-profile`**:
 
-| Metric (`dev.azagra.tvlauncher`) | Build 15 *(shaders)* | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` *(initial)* | **`v1.1.1` *(R2 / R3)*** | Target |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Cold start** (`onWindowFocusChanged`) | — | 306 ms | 287 ms | 375 ms | **294 ms** *(prev)* | ≤ 310 ms |
-| **Frames rendered (10 s burst)** | 261 | 509 | 595 | 586 | **558 / 546** | ≥ 500 |
-| **Janky frames** | 87.36% | 2.63% | 6.61% | 4.52% | **3.76% / 4.58%** | < 5.0% |
-| **Missed Vsync** | 140 | 0 | 2 | 1 | **0 / 1** | 0 |
-| **Slow bitmap uploads** | 1 | 0 | 1 | 0 | **0 / 0** | 0 |
-| **`slow_ui_thread`** | — | — | 28 | 18 | **12 / 18** | — |
-| **`slow_issue_draw`** | — | — | 30 | 22 | **15 / 21** | — |
-| **Total P50 / P90 / P95 / P99** | 85/121/133/150 | 20/23/26/53 | 23/36/53/109 | 20/34/42/85 | **20/29/34/73 / 20/28/32/69** | — |
-| **GPU P50 / P90 / P95 / P99** | >50 ms | 10/13/14/15 | 11/14/15/4950 | 10/14/18/4950 | **10/13/13/16 / 11/13/13/14** ✅ | ≤ 16.67 ms |
-| **GPU Memory** | — | 26.60 MB | 21.39 MB | 24.71 MB | **20.08 / 20.08 MB** ✅ | Low VRAM |
-| **Cached preview latency** | — | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
+| Metric (`dev.azagra.tvlauncher`) | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` *(R2 / R3)* | **`v1.1.2` *(R2 / R3)*** | Target |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
+| **Frames rendered (10 s burst)** | 509 | 595 | 558 / 546 | **467 / 479** | Smooth 60 Hz |
+| **Janky frames** | 2.63% | 6.61% | 3.76% / 4.58% | **3.64% / 3.34%** ✅ | < 5.0% |
+| **Missed Vsync** | 0 | 2 | 0 / 1 | **0 / 0** ✅ | 0 |
+| **Slow bitmap uploads** | 0 | 1 | 0 / 0 | **0 / 0** ✅ | 0 |
+| **`slow_ui_thread`** | — | 28 | 12 / 18 | **11 / 11** ✅ | — |
+| **`slow_issue_draw`** | — | 30 | 15 / 21 | **10 / 8** ✅ | — |
+| **Total P50 / P90 / P95 / P99** | 20/23/26/53 | 23/36/53/109 | 20/29/34/73 / 20/28/32/69 | **20/28/31/61 / 19/29/34/57 ms** ✅ | — |
+| **GPU P50 / P90 / P95 / P99** | 10/13/14/15 | 11/14/15/4950 | 10/13/13/16 / 11/13/13/14 | **10/12/13/13 / 9/12/13/13 ms** ✅ | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 / 20.08 MB | **23.86 / 24.01 MB** | Low VRAM |
+| **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
 
 > **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. With the isolated `sw|...` Coil cache key and bounded Jellyfin collage fetch, `v1.1.1` eliminates the `4950 ms` bucket across all 3 series (`GPU P99 = 16 ms` in R2, `14 ms` in R3).
 

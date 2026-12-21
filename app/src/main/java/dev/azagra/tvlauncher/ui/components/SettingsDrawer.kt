@@ -93,6 +93,7 @@ fun SettingsDrawer(
     onCycleIconStyle: () -> Unit,
     onShowPreview: (Boolean) -> Unit,
     onShowNonTv: (Boolean) -> Unit,
+    onSaveJellyfin: (url: String, apiKey: String) -> Unit,
     onSaveTmdb: (apiKey: String) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
@@ -103,6 +104,7 @@ fun SettingsDrawer(
     val sheetShape = RoundedCornerShape(28.dp)
     val accentColor = accent.buttonContainer
 
+    var showJellyfinDialog by remember { mutableStateOf(false) }
     var showTmdbDialog by remember { mutableStateOf(false) }
 
     val (netIcon, netLabel, baseNetStatus) = when (network) {
@@ -147,6 +149,12 @@ fun SettingsDrawer(
         )
     }
 
+    val jellyfinConfigured = settings.jellyfinUrl.isNotBlank() && settings.jellyfinApiKey.isNotBlank()
+    val jellyfinStatus = if (jellyfinConfigured) {
+        stringResource(R.string.settings_provider_configured)
+    } else {
+        stringResource(R.string.settings_provider_native)
+    }
     val tmdbStatus = when {
         settings.tmdbApiKey.isNotBlank() -> stringResource(R.string.settings_provider_configured)
         hasBuiltInTmdbKey -> stringResource(R.string.settings_provider_builtin)
@@ -218,6 +226,14 @@ fun SettingsDrawer(
             style = MaterialTheme.typography.labelLarge,
             color = TvColors.OnSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+        )
+        ActionRow(
+            icon = Icons.Rounded.Dns,
+            text = stringResource(R.string.settings_provider_jellyfin),
+            onClick = { showJellyfinDialog = true },
+            selected = jellyfinConfigured,
+            trailing = jellyfinStatus,
+            accentColor = accentColor,
         )
         ActionRow(
             icon = Icons.Rounded.Cloud,
@@ -294,6 +310,19 @@ fun SettingsDrawer(
         }
     }
 
+    if (showJellyfinDialog) {
+        JellyfinConfigDialog(
+            initialUrl = settings.jellyfinUrl,
+            initialToken = settings.jellyfinApiKey,
+            accentColor = accentColor,
+            onDismiss = { showJellyfinDialog = false },
+            onSave = { url, token ->
+                onSaveJellyfin(url, token)
+                showJellyfinDialog = false
+            },
+        )
+    }
+
     if (showTmdbDialog) {
         TmdbConfigDialog(
             initialKey = settings.tmdbApiKey,
@@ -304,6 +333,115 @@ fun SettingsDrawer(
                 showTmdbDialog = false
             },
         )
+    }
+}
+
+@Composable
+private fun JellyfinConfigDialog(
+    initialUrl: String,
+    initialToken: String,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    onSave: (url: String, token: String) -> Unit,
+) {
+    var url by remember { mutableStateOf(initialUrl) }
+    var token by remember { mutableStateOf(initialToken) }
+    val urlFocus = remember { FocusRequester() }
+    val tokenFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+    val shape = RoundedCornerShape(28.dp)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(460.dp)
+                .clip(shape)
+                .background(TvColors.Surface1)
+                .border(1.dp, TvColors.SubtleBorder, shape)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.dialog_jellyfin_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = TvColors.OnSurface,
+            )
+            Text(
+                text = stringResource(R.string.dialog_jellyfin_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.OnSurfaceVariant,
+            )
+            ProviderTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = stringResource(R.string.dialog_jellyfin_url),
+                accentColor = accentColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(urlFocus)
+                    .focusProperties { down = tokenFocus }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+                            runCatching { tokenFocus.requestFocus() }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    },
+            )
+            ProviderTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = stringResource(R.string.dialog_jellyfin_token),
+                accentColor = accentColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(tokenFocus)
+                    .focusProperties {
+                        up = urlFocus
+                        down = saveFocus
+                    }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+                            runCatching { saveFocus.requestFocus() }.getOrDefault(false)
+                        } else if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
+                            runCatching { urlFocus.requestFocus() }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ActionRow(
+                    icon = Icons.Rounded.Check,
+                    text = stringResource(R.string.action_save),
+                    onClick = { onSave(url, token) },
+                    modifier = Modifier.weight(1f).focusRequester(saveFocus),
+                    selected = true,
+                    accentColor = accentColor,
+                )
+                ActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    text = stringResource(R.string.action_clear),
+                    onClick = { onSave("", "") },
+                    modifier = Modifier.weight(1f),
+                    accentColor = accentColor,
+                )
+                ActionRow(
+                    icon = Icons.Rounded.Close,
+                    text = stringResource(R.string.action_cancel),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    accentColor = accentColor,
+                )
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { urlFocus.requestFocus() }
     }
 }
 

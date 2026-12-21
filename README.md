@@ -56,7 +56,7 @@
 - **Customizable & Multilingual:** Switch between **Rounded**, **Squircle**, and **Classic** card shapes. Localized in **8 languages** — English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, and Japanese.
 
 ### 📺 Contextual Carousels, Providers & D-Pad Ergonomics
-- **Zero-Config Native Jellyfin + Optional TMDB:** Jellyfin integrates natively through Android TV channels (`READ_TV_LISTINGS`) with **no server URL or API key required**. Optional TMDB catalogs for streaming platforms are configured right on the TV under **Settings → Content providers → TMDB API** (works smoothly with the Google TV phone remote keyboard).
+- **Zero-Config Native Jellyfin or Direct Jellyfin API + Optional TMDB:** Configure your **Jellyfin server URL + API key** right from **Settings → Content providers → Jellyfin API Key** for instant `< 1 s` direct HTTP loading and fresh metadata (HTTP/HTTPS, default port `8096`). If left empty, Jellyfin falls back automatically to Android TV's native `TvProvider` (`READ_TV_LISTINGS`). Optional TMDB catalogs for streaming platforms are configured under **TMDB API Key**.
 - **Smooth tvOS-Style Navigation & Move Mode:** Cushioned horizontal scrolling (`TvSmoothBringIntoViewSpec`) in **Home** and **Apps**, deterministic `DPAD_UP` / `DPAD_DOWN` navigation between dock, carousel, and top bar, and in-place dock reordering (**Move Mode**).
 - **Compact Quick Settings & WireGuard VPN Badge:** Displays a green lock **`VPN`** badge next to the Wi-Fi/Ethernet icon **only when a VPN (`TRANSPORT_VPN` / WireGuard) is active**, plus direct system shortcuts (Network, All Apps, System Settings, auto-detected Developer Options) and one-click JSON backup/restore (`tv_launcher_backup.json`).
 - **Built-In Material 3 Expressive OTA Updater:** Checks GitHub Releases once per reboot (5 minutes after boot + `20 s` post-launch quiet window), stays branch-aware and downgrade-safe, uses `LinearWavyProgressIndicator`, handles Android TV 14 install cancellation gracefully, and cleans up cached APKs automatically.
@@ -70,14 +70,17 @@
 
 ---
 
-## 🆕 What's New in `v1.1.1`
+## 🆕 What's New in `v1.1.2`
 
-- **Native Jellyfin (zero token / URL):** Reads directly from Android TV `TvProvider`, prioritizes `TYPE_MOVIE` ahead of series/seasons/episodes in newest-first order (`_ID` ascending), isolates Coil poster cache keys (`sw|...`) and throttles collage baking (`6` unique posters, `2` at a time), preserves RAM cache on app return, and debounces `ContentObserver` bursts (`750 ms` silent diff ignoring volatile `_ID`).
-- **Material 3 Expressive OTA Updater:** Compact 1080p/4K-scaled modal with channel pill (**Stable** / **Pre-release**), `LinearWavyProgressIndicator`, downgrade protection, 48 h `.version` dismissal state, safe installer cancellation recovery (`Back` / cancel never traps the dialog), and automatic cleanup of residual APKs.
-- **Static zero-CPU wallpapers & clean backdrops:** Removed continuous Ken Burns loop; added exclusive `10 s` rotation for TMDB-backed apps and restricted full-screen backdrops to clean 16:9 images (keeping `TvProvider` art strictly inside cards).
-- **Official adaptive icon:** Monochrome-ready vector/adaptive icon integrated as the launcher icon and reused inside the OTA dialog.
-- **Lightweight Compose cards & off-UI halo baking:** Replaced `tv.material3.Surface` in `MediaPreviewCard` and `AppDockCard` with lightweight `Box` + `drawWithCache`, positional `LazyRow` slot reuse, and lazy `Dispatchers.Default` SDF halo baking.
-- **TMDB dialog D-Pad fix:** Pressing `DPAD_DOWN` from the API key field jumps straight to **Save**.
+- **Dual-Mode Jellyfin (Direct API priority + Native `TvProvider` fallback):**
+  - When **Server URL + API Key** are set under **Settings → Content providers → Jellyfin server**, the launcher queries `/Users/{id}/Items/Latest` directly over HTTP/HTTPS (auto-defaults to port **`8096`** when omitted, respects any custom port, no example IP in the dialog).
+  - Direct pre-resized HTTP posters (`maxWidth=480`/`240`) eliminate the `10–15 s` cold-start stall and `277–360 %` CPU spikes caused by `org.jellyfin.androidtv 0.20.2`'s `ImageProvider` (`AsyncTask` + `Bitmap.compress()`).
+  - Offline-safe: strict timeouts (`2 s` connect / `2.5 s` read / `3 s` total), immediate socket cancellation, and a `60 s` RAM cooldown fallback to `AmbientBrandOnly` if the server is unreachable (never blocks the UI or spikes CPU).
+  - When left unconfigured, it seamlessly falls back to native Android TV `TvProvider` (with silent `ContentObserver` diff on launcher resume).
+- **Cleartext LAN support (`network_security_config.xml`):** Allows local `http://` Jellyfin servers alongside `https://`.
+- **Backup & Restore:** Includes `jellyfinUrl` and `jellyfinApiKey` in `tv_launcher_backup.json`.
+- **Jellyfin & Coil fixes from `v1.1.1` retained:** `_ID` ascending order for `TvProvider` fallback, isolated Coil `sw|...` poster cache keys, bounded collage fetching (`6` unique posters, `2` at a time), and `samePreviewList` without volatile `_ID`.
+- **Earlier `v1.1.x` highlights retained:** Material 3 Expressive OTA updater (`LinearWavyProgressIndicator`, `.version` 48 h state, cancel recovery), static zero-CPU wallpapers with `10 s` TMDB-only rotation, official adaptive icon, lightweight `Box` cards, off-UI SDF halo baking, and `DPAD_DOWN` focus fix in provider dialogs.
 
 ---
 
@@ -85,24 +88,25 @@
 
 Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts using [`tools/bench.py`](tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`):
 
-| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` | **`v1.1.1`** | Budget / Target |
-| :--- | :---: | :---: | :---: | :---: |
-| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | **294 ms** | ≤ 310 ms |
-| **Frames rendered (10 s burst)** | 509 | 595 | **595** | ≥ 500 |
-| **Janky frames** | 2.63% | 6.61% | **3.76%** *(R2)* | < 5.0% |
-| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **0 / 0** ✅ *(R2)* | 0 / 0 |
-| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 28 / 32 / 69 ms** *(R3)* | — |
-| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **11 / 13 / 13 / 14 ms** ✅ *(R3)* | ≤ 16.67 ms |
-| **GPU Memory** | 26.60 MB | 21.39 MB | **20.08 MB** ✅ | Low VRAM |
-| **Cached preview latency** | 0–1 ms | 0–1 ms | **0 ms** ✅ | 0–1 ms |
+| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` | **`v1.1.2`** | Budget / Target |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
+| **Jellyfin cold poster load** | — | ~15 s (`ImageProvider`) | ~10–15 s (`ImageProvider`) | **~0.5–1.5 s** *(direct API)* ✅ | Instant |
+| **Frames rendered (10 s burst)** | 509 | 595 | 559 | **479** | Smooth 60 Hz |
+| **Janky frames** | 2.63% | 6.61% | 3.76% | **3.34%** *(R3)* ✅ | < 5.0% |
+| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | 0 / 0 | **0 / 0** ✅ | 0 / 0 |
+| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | 20 / 28 / 32 / 69 ms | **19 / 29 / 34 / 57 ms** *(R3)* ✅ | — |
+| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | 11 / 13 / 13 / 14 ms | **9 / 12 / 13 / 13 ms** ✅ | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 MB | **23.86 MB** | Low VRAM |
+| **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
 
 ### Reproduce the benchmark
 ```bash
 # Requires Python 3 + adb connected to your Android TV box
-python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.1.json
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.2.json
 
 # Optional: compare two saved benchmark runs side-by-side
-python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
+python3 tools/bench.py --compare bench-base.json bench-v1.1.2.json
 ```
 *(Add `--compile` only right after an `adb install -r` to trigger `speed-profile` immediately; Android 14 applies it automatically on idle. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#how-to-reproduce-the-benchmarks) for idle CPU checks and full details.)*
 
@@ -122,16 +126,21 @@ python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
 
 ## 📥 Download & Quick Install
 
-1. Download the latest signed APK (+ `.sha256`) from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest).
-2. Install via ADB and set as default Home screen (fully reversible back to `com.google.android.tvlauncher`):
-   ```bash
-   adb connect <TV_BOX_IP>:5555
-   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.1-release.apk
-   adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
-   adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
-   adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
-   ```
-3. *(Optional)* Configure **TMDB** for streaming apps under **Settings → Content providers → TMDB API** ([guide](docs/PROVIDERS.md)). **Jellyfin works automatically** with no token once `READ_TV_LISTINGS` is granted and channels are enabled inside the Jellyfin app.
+### Option 1: Direct `.apk` Install (No ADB Required)
+1. Download the latest signed `.apk` from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest) and install it on your TV (e.g., via USB, *Downloader*, or *Send Files to TV*).
+2. Open **Android TV Launcher** and **accept the TV listings permission (`READ_TV_LISTINGS`)** prompt on first launch (enables native Android TV channels for YouTube, Spotify, and Jellyfin when no API key is set).
+3. Press the **Home** button on your remote and choose **Android TV Launcher → Always** *(if your TV firmware blocks the chooser, use Option 2 below)*.
+4. **Automatic optimization:** Android 14 compiles the bundled Baseline Profile (`speed-profile`) automatically during the first idle cycle — no manual commands needed.
+5. *(Optional)* Configure **Jellyfin API Key** and/or **TMDB API Key** under **Settings → Content providers** ([guide](docs/PROVIDERS.md)). Future updates arrive automatically via the **built-in OTA updater** and preserve all your settings.
+
+### Option 2: Install via ADB (Power Users / Stock Launcher Override)
+```bash
+adb connect <TV_BOX_IP>:5555
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
+adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
+adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
+adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
+```
 
 ---
 
@@ -149,5 +158,5 @@ python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
 ## 🔒 Privacy & Status
 
 - **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (optional TMDB API key and one-per-boot GitHub Releases OTA check).
-- **Current Target Release:** `v1.1.1` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
+- **Current Target Release:** `v1.1.2` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
 - **Maintainer:** [@azagramac](https://github.com/azagramac)

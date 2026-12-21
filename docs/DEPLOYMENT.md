@@ -1,10 +1,22 @@
-# ADB Deployment, OTA Testing, Profiling & Revert Guide (Android TV 14)
+# Installation, ADB Deployment, OTA Testing & Revert Guide (Android TV 14)
 
-Complete reference for installing **Android TV Launcher** via ADB, setting it as the default Home screen (replacing `com.google.android.tvlauncher`), configuring TMDB, verifying the built-in OTA updater, benchmarking 60 FPS with `dumpsys gfxinfo`, and reverting to the stock launcher at any time.
+Complete reference for installing **Android TV Launcher** on a brand-new TV box (**with or without ADB**), setting it as the default Home screen (replacing `com.google.android.tvlauncher`), configuring providers, verifying the built-in OTA updater, benchmarking 60 FPS with `dumpsys gfxinfo`, and reverting to the stock launcher at any time.
 
 - **Package:** `dev.azagra.tvlauncher`
 - **Home Activity:** `dev.azagra.tvlauncher/.MainActivity`
 - **Stock Default Launcher:** `com.google.android.tvlauncher`
+
+---
+
+## 0. First-Time Install via `.apk` (No ADB Required)
+
+If you are installing the APK for the first time directly on your Android TV 14+ device:
+
+1. **Download & install** the signed `.apk` from [GitHub Releases](https://github.com/azagramac/androidtv-launcher/releases/latest) using a file manager, USB drive, *Downloader*, or *Send Files to TV* (enable **Install unknown apps** for that app when prompted).
+2. **First launch (`READ_TV_LISTINGS`):** Open **Android TV Launcher** and accept the system permission prompt. This enables native Android TV channels (`YouTube`, `Spotify`, and `Jellyfin` if you do not set an API key). If denied, the launcher still works without crashing.
+3. **Set as default Home screen:** Press the **Home** button on your remote and select **Android TV Launcher → Always**. *(Only if your firmware blocks the Home chooser, use Sections 1–4 via ADB below.)*
+4. **Automatic `speed-profile` compilation:** Right after sideloading, Android starts in `verify` mode. On first launch, `androidx.profileinstaller` installs the bundled `assets/dexopt/baseline.prof`, and Android 14 compiles it automatically to **`speed-profile`** during the first idle cycle (`bg-dexopt-job`) while plugged in.
+5. **Updates & settings:** Subsequent updates arrive automatically via the **built-in OTA updater** (preserving all settings and API keys). Note that **uninstalling** the app deletes all local settings, `.version`, and any backup inside `Android/data/dev.azagra.tvlauncher/`.
 
 ---
 
@@ -18,7 +30,7 @@ Complete reference for installing **Android TV Launcher** via ADB, setting it as
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.1-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
 ```
 
 *(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
