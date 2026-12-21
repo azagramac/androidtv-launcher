@@ -62,12 +62,13 @@ TvLauncherRoot (3-Layer Compose TV UI)
 - **Priority & filtering (`sortJellyfinCandidates`):** Allows `TYPE_MOVIE` and `JELLYFIN_SERIES_TYPES` (`TYPE_TV_SERIES`, `TYPE_TV_SEASON`, `TYPE_TV_EPISODE`). Movies always rank ahead of series/episodes; `WatchNext` series/episodes without active playback progress are discarded; non-media types (e.g. music albums, type `6`) are excluded and logged under `jellyfinScan`.
 - **Newest-first ordering (`_ID` ascending):** `LeanbackChannelWorker` inserts `/Items/Latest` via `bulkInsert` with the newest item first (lowest `_ID`). `sortJellyfinCandidates` ties by **`.thenBy { it.id }`** (matching `queryPreview`) so the 12 cards always show the most recently added movies first.
 - **Known `org.jellyfin.androidtv 0.20.2` quirk:** If a **Music** library is enabled in Jellyfin Home preferences, `0.20.2` populates `latest_media`, `latest_movies`, and `latest_episodes` with 50 duplicate music albums (`type = 6`, `TYPE_CHANNEL`), leaving only `Siguiente` episodes. See [PROVIDERS.md](PROVIDERS.md#known-issue-orgjellyfinandroidtv-0202-versioncode-200299--music-library).
-- **Zero flicker on app return:** Removed `cache.evictAll()` from `setUiVisible(true)`. `ContentObserver` uses a `750 ms` debounce and runs a silent diff on `Dispatchers.IO` (`samePreviewList`), emitting invalidations only when data actually changes.
+- **Zero flicker on app return:** Removed `cache.evictAll()` from `setUiVisible(true)`. `ContentObserver` uses a `750 ms` debounce and runs a silent diff on `Dispatchers.IO` (`samePreviewList`, comparing semantic fields without volatile `_ID`), emitting invalidations only when data actually changes.
 - **Clean backdrops only:** `TvProvider` thumbnails/posters are never used as `backdropUrl` (preventing stretched promotional text badges). For streaming apps with a configured TMDB key, **TMDB takes priority over `TvProvider`**.
 
 ### 2. Static Idle Wallpapers & Exclusive 10 s TMDB Rotation (`AmbientWallpaperLayer.kt`)
 - Removed the continuous `withFrameNanos` Ken Burns loop so the screen stays **100% static at rest** (`0.0 %` CPU in `top -H`).
 - Wallpaper baking runs on `Dispatchers.Default` at **`640×360` `RGB_565` → `HARDWARE`** (`-55%` texture bandwidth on Mali-G31 vs `960×540`), cached in `LruCache(12)`.
+- Intermediate software poster/backdrop loads use an isolated **`memoryCacheKey("sw|$w|$h|$url")`** so they never overwrite `396×224` `HARDWARE` card thumbnails in Coil's `MemoryCache`. Jellyfin's diagonal collage fetches **`6` unique posters in batches of `2`** to avoid saturating `ImageProvider`.
 - Manual D-Pad switches render in a **single opaque pass** (no double-blit alpha overhead).
 - Only TMDB catalogs (`isTmdbCatalog == true` with `≥ 2` clean `backdropUrl`s) rotate automatically every **`10 s`** with a **`500 ms` `FastOutSlowInEasing` crossfade**, resetting on any `InputActivity.lastKeyUptimeMs` update and stopping immediately when hidden or outside Home.
 
@@ -88,17 +89,18 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 Measured via `tools/bench.py` (`dumpsys gfxinfo framestats`) under real ART **`speed-profile`**:
 
-| Metric (`dev.azagra.tvlauncher`) | Build 15 *(1080p shaders)* | `v1.0.1` B2 | `v1.1.0-testing.13` *(baseline)* | `v1.1.1` *(Cambio 1)* | **`v1.1.1` *(final median)*** | **`v1.1.1` *(Run 3 / warm)*** |
+| Metric (`dev.azagra.tvlauncher`) | Build 15 *(1080p shaders)* | `v1.0.1` B2 | `v1.1.0-testing.13` *(baseline)* | `v1.1.1` *(initial)* | **`v1.1.1` *(final median)*** | **`v1.1.1` *(R2 / R3)*** |
 |---|---:|---:|---:|---:|---:|---:|
-| **Frames rendered (10 s)** | 261 | 509 | 595 | 559 | **586** | **586** |
-| **Janky frames** | 87.36% | 2.63% | 6.61% | 5.31% | **4.52%** | **4.44%** *(3.60% warm)* |
-| **Missed Vsync** | 140 | 0 | 2 | 1 | **1** | **0** |
-| **Slow bitmap uploads** | 1 | 0 | 1 | 1 | **0** | **0** |
-| **slow_ui_thread** | — | — | 28 | 16 | **18** | **17** *(12 warm)* |
-| **slow_issue_draw** | — | — | 30 | 18 | **22** | **22** *(12 warm)* |
-| **Total P50 / P90 / P95 / P99** | 85/121/133/150 | 20/23/26/53 | 23/36/53/109 | 21/32/40/69 | **20/34/42/85** | **20/31/36/69** *(20/25/30/61 warm)* |
-| **GPU P50 / P90 / P95 / P99** | >50 ms | 10/13/14/15 | 11/14/15/4950 | 10/15/17/4950 | **10/14/18/4950** | **10/13/14/20** *(10/13/13/14 warm)* |
-| **GPU Memory** | — | 26.6 MB | 21.39 MB | 20.77 MB | **24.71 MB** | **21.49 MB** |
+| **Cold start** | — | 306 ms | 287 ms | 375 ms | **294 ms** | — |
+| **Frames rendered (10 s)** | 261 | 509 | 595 | 586 | **554** | **555 / 554** |
+| **Janky frames** | 87.36% | 2.63% | 6.61% | 4.52% | **3.97%** | **3.96% / 3.97%** |
+| **Missed Vsync** | 140 | 0 | 2 | 1 | **0** | **0 / 0** |
+| **Slow bitmap uploads** | 1 | 0 | 1 | 0 | **0** | **2 / 0** |
+| **slow_ui_thread** | — | — | 28 | 18 | **14** | **14 / 13** |
+| **slow_issue_draw** | — | — | 30 | 22 | **20** | **20 / 16** |
+| **Total P50 / P90 / P95 / P99** | 85/121/133/150 | 20/23/26/53 | 23/36/53/109 | 20/34/42/85 | **20/30/36/69** | **21/30/36/69 / 20/28/34/61** |
+| **GPU P50 / P90 / P95 / P99** | >50 ms | 10/13/14/15 | 11/14/15/4950 | 10/14/18/4950 | **11/13/13/20** | **11/13/13/15 / 11/13/13/20** |
+| **GPU Memory** | — | 26.6 MB | 21.39 MB | 24.71 MB | **20.08 MB** | **20.08 / 21.57 MB** |
 | **Cached preview latency** | — | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** | **0–1 ms** |
 
 > **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. In warm `framestats` bursts without `am force-stop`, `4950ms = 0` and `GPU P99 = 14 ms`.

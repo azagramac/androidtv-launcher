@@ -72,7 +72,7 @@
 
 ## 🆕 What's New in `v1.1.1`
 
-- **Native Jellyfin (zero token / URL):** Reads directly from Android TV `TvProvider`, prioritizes `TYPE_MOVIE` ahead of series/seasons/episodes, preserves RAM cache on app return, and debounces `ContentObserver` bursts (`750 ms` silent diff).
+- **Native Jellyfin (zero token / URL):** Reads directly from Android TV `TvProvider`, prioritizes `TYPE_MOVIE` ahead of series/seasons/episodes in newest-first order (`_ID` ascending), isolates Coil poster cache keys (`sw|...`) and throttles collage baking (`6` unique posters, `2` at a time), preserves RAM cache on app return, and debounces `ContentObserver` bursts (`750 ms` silent diff ignoring volatile `_ID`).
 - **Material 3 Expressive OTA Updater:** Compact 1080p/4K-scaled modal with channel pill (**Stable** / **Pre-release**), `LinearWavyProgressIndicator`, downgrade protection, 48 h `.version` dismissal state, safe installer cancellation recovery (`Back` / cancel never traps the dialog), and automatic cleanup of residual APKs.
 - **Static zero-CPU wallpapers & clean backdrops:** Removed continuous Ken Burns loop; added exclusive `10 s` rotation for TMDB-backed apps and restricted full-screen backdrops to clean 16:9 images (keeping `TvProvider` art strictly inside cards).
 - **Official adaptive icon:** Monochrome-ready vector/adaptive icon integrated as the launcher icon and reused inside the OTA dialog.
@@ -85,14 +85,15 @@
 
 Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts with [`tools/bench.py`](tools/bench.py) (`dumpsys gfxinfo framestats`):
 
-| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` (baseline) | **`v1.1.1` (median)** | **`v1.1.1` (Run 3 / warm)** |
+| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` (baseline) | **`v1.1.1` (median)** | **`v1.1.1` (R2 / R3)** |
 | --- | :---: | :---: | :---: | :---: |
-| **Frames rendered (10 s)** | 509 | 595 | **586** | **586** |
-| **Janky frames** | 2.63% | 6.61% | **4.52%** | **4.44%** *(3.60% warm)* |
-| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **1 / 0** | **0 / 0** |
-| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 34 / 42 / 85 ms** | **20 / 31 / 36 / 69 ms** *(20/25/30/61 warm)* |
-| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **10 / 14 / 18 / 4950 ms** | **10 / 13 / 14 / 20 ms** *(10/13/13/14 warm)* |
-| **GPU Memory** | 26.6 MB | 21.39 MB | **24.71 MB** | **21.49 MB** |
+| **Cold start** | 306 ms | 287 ms | **294 ms** | — |
+| **Frames rendered (10 s)** | 509 | 595 | **554** | **555 / 554** |
+| **Janky frames** | 2.63% | 6.61% | **3.97%** | **3.96% / 3.97%** |
+| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **0 / 0** | **0/2 / 0/0** |
+| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 30 / 36 / 69 ms** | **21/30/36/69 / 20/28/34/61 ms** |
+| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **11 / 13 / 13 / 20 ms** | **11/13/13/15 / 11/13/13/20 ms** |
+| **GPU Memory** | 26.6 MB | 21.39 MB | **20.08 MB** | **20.08 / 21.57 MB** |
 | **Cached preview latency** | 0–1 ms | 0–1 ms | **0–1 ms** | **0–1 ms** |
 
 ---

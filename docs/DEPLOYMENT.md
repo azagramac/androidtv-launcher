@@ -116,7 +116,7 @@ adb -s <TV_BOX_IP>:5555 logcat -v time -s TvLauncherDiag:I AndroidRuntime:E
 
 ### Live Frame-Time Benchmark (`tools/bench.py`)
 ```bash
-python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --out bench-current.json
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-current.json
 python3 tools/bench.py --compare bench-base.json bench-current.json
 ```
 
