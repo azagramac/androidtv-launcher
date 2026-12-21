@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -91,10 +92,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.TvDiagLog
 import dev.azagra.tvlauncher.data.IconContainerStyle
@@ -267,7 +264,7 @@ class AppListFocusController {
  *  - Resplandor exterior por capas redondeadas (drawRoundRect) SIN cortes cuadrados y SIN manchar el interior.
  *  - Escalado spring suave acelerado en graphicsLayer.
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppDockCard(
     app: TvAppInfo,
@@ -371,21 +368,9 @@ fun AppDockCard(
                     }
                 },
         ) {
-            Surface(
-                onClick = {
-                    val elapsed = SystemClock.uptimeMillis() - lastLongClickAt
-                    if (elapsed > 500L) {
-                        TvDiagLog.action("cardClick", "pkg=${app.packageName}")
-                        onClick(app)
-                    } else {
-                        TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
-                    }
-                },
-                onLongClick = {
-                    lastLongClickAt = SystemClock.uptimeMillis()
-                    TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
-                    onMenu(app)
-                },
+            // Box ligero en lugar de tv.material3.Surface: reduce overhead de composición e issue draw commands
+            // cuando entran tarjetas fuera del viewport; fondo opaco oscuro para no manchar el interior con el halo.
+            Box(
                 modifier = modifier
                     .fillMaxSize()
                     .onFocusChanged {
@@ -399,80 +384,84 @@ fun AppDockCard(
                         } else {
                             false
                         }
-                    },
-                shape = ClickableSurfaceDefaults.shape(shape),
-                // Fondo opaco oscuro para impedir que el aura trasera aclare o manche el interior de la tarjeta.
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = CardBaseDark,
-                    focusedContainerColor = CardBaseDark,
-                ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                glow = ClickableSurfaceDefaults.glow(),
-                border = ClickableSurfaceDefaults.border(
-                    border = Border.None,
-                    focusedBorder = Border.None,
-                ),
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    val banner = app.banner
-                    if (banner != null) {
-                        Image(
-                            bitmap = banner,
-                            contentDescription = app.label,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawWithCache {
-                                    val fallbackBrush = Brush.linearGradient(
-                                        listOf(TvColors.Surface3, TvColors.Surface1),
-                                    )
-                                    onDrawBehind { drawRect(fallbackBrush) }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val icon = app.icon
-                            if (icon != null) {
-                                Image(
-                                    bitmap = icon,
-                                    contentDescription = app.label,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(RoundedCornerShape(14.dp)),
-                                )
+                    }
+                    .clip(shape)
+                    .background(CardBaseDark)
+                    .combinedClickable(
+                        onClick = {
+                            val elapsed = SystemClock.uptimeMillis() - lastLongClickAt
+                            if (elapsed > 500L) {
+                                TvDiagLog.action("cardClick", "pkg=${app.packageName}")
+                                onClick(app)
+                            } else {
+                                TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
                             }
+                        },
+                        onLongClick = {
+                            lastLongClickAt = SystemClock.uptimeMillis()
+                            TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
+                            onMenu(app)
+                        },
+                    ),
+            ) {
+                val banner = app.banner
+                if (banner != null) {
+                    Image(
+                        bitmap = banner,
+                        contentDescription = app.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val fallbackBrush = Brush.linearGradient(
+                                    listOf(TvColors.Surface3, TvColors.Surface1),
+                                )
+                                onDrawBehind { drawRect(fallbackBrush) }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val icon = app.icon
+                        if (icon != null) {
+                            Image(
+                                bitmap = icon,
+                                contentDescription = app.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
                         }
                     }
+                }
 
-                    if (isMoving) {
-                        Box(
+                if (isMoving) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x6607080B)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0x6607080B)),
-                            contentAlignment = Alignment.Center,
+                                .clip(CircleShape)
+                                .background(primaryColor)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(primaryColor)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = stringResource(R.string.action_move),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = onAccentColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
-                            }
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = stringResource(R.string.action_move),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = onAccentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

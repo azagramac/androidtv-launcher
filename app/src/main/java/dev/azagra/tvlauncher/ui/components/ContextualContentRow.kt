@@ -4,9 +4,9 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,11 +35,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,10 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -212,7 +212,9 @@ fun ContextualContentRow(
                         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        itemsIndexed(rich.items, key = { _, item -> "${rich.packageName}|${item.id}" }) { _, item ->
+                        // Clave posicional: reutiliza los 5 slots montados in-place al cambiar de app
+                        // en lugar de destruir y recrear 5 árboles/RenderNodes en un solo frame (~28-35 ms de draw).
+                        itemsIndexed(rich.items, key = { index, _ -> index }) { _, item ->
                             val mountKey = "${rich.packageName}|${item.id}"
                             val cardRequester = remember(mountKey) { FocusRequester() }
                             focusController.mountedRequesters[mountKey] = cardRequester
@@ -247,7 +249,6 @@ fun ContextualContentRow(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun MediaPreviewCard(
     item: PreviewMediaItem,
@@ -289,8 +290,7 @@ private fun MediaPreviewCard(
                 scaleY = scale.value
             },
     ) {
-        Surface(
-            onClick = onClick,
+        Box(
             modifier = modifier
                 .width(CAROUSEL_CARD_WIDTH)
                 .height(CAROUSEL_CARD_HEIGHT)
@@ -320,38 +320,41 @@ private fun MediaPreviewCard(
                     } else {
                         false
                     }
-                },
-            shape = ClickableSurfaceDefaults.shape(shape),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvColors.Surface2,
-                focusedContainerColor = TvColors.Surface3,
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-            glow = ClickableSurfaceDefaults.glow(),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvColors.SubtleBorder), shape = shape),
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
-            ),
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                key(retryTick) {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                 }
-                item.playbackProgress?.let { p ->
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(3.5.dp)
-                            .background(Color(0x55FFFFFF)),
-                    ) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(accentColor))
+                .clip(shape)
+                .background(if (isFocused) TvColors.Surface3 else TvColors.Surface2)
+                .clickable(onClick = onClick)
+                .drawWithCache {
+                    val cr = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                    val idleStroke = Stroke(width = 1.dp.toPx())
+                    val focusedStroke = Stroke(width = 2.dp.toPx())
+                    onDrawWithContent {
+                        drawContent()
+                        if (isFocused) {
+                            drawRoundRect(color = Color.White, cornerRadius = cr, style = focusedStroke)
+                        } else {
+                            drawRoundRect(color = TvColors.SubtleBorder, cornerRadius = cr, style = idleStroke)
+                        }
                     }
+                },
+        ) {
+            key(retryTick) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            item.playbackProgress?.let { p ->
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(Color(0x55FFFFFF)),
+                ) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(accentColor))
                 }
             }
         }
