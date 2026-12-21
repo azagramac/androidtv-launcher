@@ -1,6 +1,6 @@
-# ADB Deployment, Profiling & Revert Guide (Android TV 14)
+# ADB Deployment, OTA Testing, Profiling & Revert Guide (Android TV 14)
 
-Complete reference for installing **Android TV Launcher** via ADB, setting it as the default Home screen (replacing `com.google.android.tvlauncher`), configuring Jellyfin/TMDB, compiling ART `speed-profile`, benchmarking 60 FPS with `dumpsys gfxinfo`, and reverting to the stock launcher at any time.
+Complete reference for installing **Android TV Launcher** via ADB, setting it as the default Home screen (replacing `com.google.android.tvlauncher`), configuring TMDB, verifying the built-in OTA updater, benchmarking 60 FPS with `dumpsys gfxinfo`, and reverting to the stock launcher at any time.
 
 - **Package:** `dev.azagra.tvlauncher`
 - **Home Activity:** `dev.azagra.tvlauncher/.MainActivity`
@@ -14,93 +14,92 @@ Complete reference for installing **Android TV Launcher** via ADB, setting it as
 2. Click **Build** 7 times until Developer Options are enabled.
 3. Go to **Settings → Device Preferences → Developer options** and enable **USB / Network debugging**.
 
-## 2. Connect via ADB
+## 2. Connect & Install the APK
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb devices
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.1-release.apk
 ```
 
-## 3. Install the APK
+*(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
 
-Download the signed APK from [GitHub Releases](https://github.com/azagramac/androidtv-launcher/releases/latest) (or build locally) and install it:
-
-```bash
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.1-release.apk
-```
-
-*(If installing a local build: `adb -s <TV_BOX_IP>:5555 install -r app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
-
-## 4. Grant TV Channel Preview Permission
+## 3. Grant Native TV Listings Permission (Jellyfin)
 
 ```bash
 adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
 ```
 
-*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and cannot be changed with `pm grant`.)*
+*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and cannot be changed with `pm grant`. No Jellyfin API token or URL is needed.)*
 
-> [!NOTE]
-> On Android TV 14 (such as the Nokia Streaming Box 8010), `TvProvider` queries (`watch_next_program` / `preview_program`) are restricted to system-signed launchers (`ACCESS_ALL_EPG_DATA`). **Android TV Launcher** handles this automatically by isolating `TvProvider` and using its modular **Jellyfin REST API** and **TMDB Streaming Catalog** providers, falling back cleanly to each app's soft full-screen brand wallpaper (`AmbientBrandOnly`) for apps without feeds.
-
-## 5. Set as Default Launcher
-
-Verify the current Home activity (expected: `com.google.android.tvlauncher/.MainActivity`):
-
-```bash
-adb -s <TV_BOX_IP>:5555 shell cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME
-```
-
-Set **Android TV Launcher** as the default Home activity and press Home:
+## 4. Set as Default Launcher
 
 ```bash
 adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-If pressing **Home** on the remote still opens the stock launcher, disable `com.google.android.tvlauncher` for user `0`:
+If pressing **Home** still opens the stock launcher, disable `com.google.android.tvlauncher` for user `0`:
 
 ```bash
 adb -s <TV_BOX_IP>:5555 shell pm disable-user --user 0 com.google.android.tvlauncher
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-## 6. ART Baseline Profile (`speed-profile`)
+## 5. ART Baseline Profile (`speed-profile`)
 
-Every release APK bundles `assets/dexopt/baseline.prof` via `androidx.profileinstaller`. Android 14 automatically compiles the app to **`speed-profile`** during the first idle cycle (since a TV box stays plugged into AC power).
+Every release APK bundles `assets/dexopt/baseline.prof` covering `dev.azagra.tvlauncher/**` and hot Compose/Coil paths via `androidx.profileinstaller`. Android 14 compiles it automatically to **`speed-profile`** during the first idle cycle (`bg-dexopt-job`).
 
-To force immediate AOT compilation right after sideloading (optional, useful before benchmarking):
+To inspect current status:
 
 ```bash
-adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
 adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 5 'Dexopt state'"
 ```
 
-Expected output: `arm: [status=speed-profile] [reason=cmdline] [primary-abi]`.
+*(Optional, testing only: `adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher`.)*
 
-## 7. Configure Jellyfin & TMDB
+## 6. Configure TMDB (Optional)
 
-Configure **Jellyfin** and **TMDB** directly from **Settings → Content providers** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md) for step-by-step instructions on obtaining your API keys).
-
-Alternatively, you can also restore a `tv_launcher_backup.json` file via **Settings → Import**:
+Configure **TMDB** directly from **Settings → Content providers → TMDB API** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md)), or restore `tv_launcher_backup.json` via **Settings → Import**:
 
 ```json
 {
   "app": "dev.azagra.tvlauncher",
   "version": 1,
   "iconStyle": "ROUNDED_22",
+  "appsThemeMode": "AUTO",
   "showContentPreview": true,
   "showNonTvApps": false,
   "pinned": ["com.amazon.amazonvideo.livingroom", "com.disney.disneyplus", "com.tv.tdtspain", "org.jellyfin.androidtv"],
-  "jellyfinUrl": "http://<NAS_IP>:8096",
-  "jellyfinApiKey": "<JELLYFIN_API_KEY>",
   "tmdbApiKey": "<OPTIONAL_TMDB_KEY_OR_BEARER>"
 }
 ```
 
-Push to device:
-
 ```bash
 adb -s <TV_BOX_IP>:5555 push tv_launcher_backup.json /sdcard/Android/data/dev.azagra.tvlauncher/files/Documents/tv_launcher_backup.json
+```
+
+---
+
+## 🔄 Testing the Built-In OTA Updater via ADB
+
+The OTA updater runs once per boot **5 minutes after device boot** (with a minimum `20 s` quiet window after launching the app so cold start and benchmarks are unaffected).
+
+```bash
+adb -s <TV_BOX_IP>:5555 shell uptime
+adb -s <TV_BOX_IP>:5555 logcat -d -v time -s TvLauncherDiag:I | grep -i "ota"
+```
+
+Expected diagnostic tags:
+- `otaChecked | installed=... remote=... stableOpt=... show=true/false`
+- `otaUpToDate | installed=...`
+- `otaDismissed | remote=... for=48h`
+- `otaDownloaded | file=... bytes=...`
+- `otaPermissionRequired | unknownSourcesOpened=...`
+- `otaInstallLaunched | file=...`
+
+To capture the OTA dialog:
+```bash
+adb -s <TV_BOX_IP>:5555 exec-out screencap -p > ota-dialog.png
 ```
 
 ---
@@ -113,30 +112,25 @@ adb -s <TV_BOX_IP>:5555 logcat -c
 adb -s <TV_BOX_IP>:5555 logcat -v time -s TvLauncherDiag:I AndroidRuntime:E
 ```
 
-### Live Frame-Time Benchmark (`dumpsys gfxinfo` & `tools/bench.py`)
-Run the automated A/B benchmark script (zero external Python dependencies):
+*(Per-key `[KEY]` logs are gated behind `Log.isLoggable("TvLauncherDiag", Log.VERBOSE)` to avoid UI-thread formatting overhead during navigation.)*
+
+### Live Frame-Time Benchmark (`tools/bench.py`)
 ```bash
-python3 tools/bench.py --serial <TV_BOX_IP>:5555 --compile --series 3 --out bench-current.json
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-current.json
 python3 tools/bench.py --compare bench-base.json bench-current.json
 ```
 
-Or manually via ADB:
+### Live Idle Check (Target: `0.0%` CPU)
 ```bash
-adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher reset
-# Navigate Home (dock + carousel) and Apps (horizontal + vertical) with the remote
-adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher framestats
-```
-
-### Live Screenshot Capture
-```bash
-adb -s <TV_BOX_IP>:5555 exec-out screencap -p > screenshot.png
+adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher reset >/dev/null
+sleep 8
+adb -s <TV_BOX_IP>:5555 shell dumpsys gfxinfo dev.azagra.tvlauncher | grep -E "Total frames rendered|Janky frames"
+adb -s <TV_BOX_IP>:5555 shell top -H -n 1 -b -p "$(adb -s <TV_BOX_IP>:5555 shell pidof dev.azagra.tvlauncher | tr -d '\r')" | head -n 15
 ```
 
 ---
 
 ## ↩️ Revert to Stock Launcher (`com.google.android.tvlauncher`)
-
-Run these commands to restore the original Android TV launcher at any time:
 
 ```bash
 adb -s <TV_BOX_IP>:5555 shell pm enable com.google.android.tvlauncher
@@ -144,8 +138,7 @@ adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity com.google.android.t
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ```
 
-To also uninstall **Android TV Launcher** (optional):
-
+Optional uninstall:
 ```bash
 adb -s <TV_BOX_IP>:5555 uninstall dev.azagra.tvlauncher
 ```

@@ -8,7 +8,7 @@
 ## Gradle Commands
 
 ```bash
-# Run JVM unit tests
+# Run JVM unit tests (includes OtaUpdateTest & JellyfinOrderingTest)
 ./gradlew :app:testDebugUnitTest
 
 # Run Android Lint (release)
@@ -25,11 +25,11 @@ To embed a TMDB API key (v3 API Key or v4 Read Access Bearer Token) into `BuildC
 
 - **Local builds:** Add `TMDB_API_KEY=<your_key>` to `local.properties` (gitignored), or pass `-PtmdbApiKey=<your_key>` to Gradle.
 - **GitHub Actions:** Configure the `TMDB_API_KEY` repository secret; `.github/workflows/release.yml` passes `-PtmdbApiKey="${TMDB_API_KEY}"` automatically.
-- If omitted, streaming apps cleanly fall back to their full-screen soft brand wallpaper (`AmbientBrandOnly`) with zero errors.
+- **Jellyfin:** No secret or key is needed — Jellyfin uses native Android TV `TvProvider` (`READ_TV_LISTINGS`).
 
 ## Signing Configuration
 
-- **Local debug sideload (default):** If `keystore.properties` is not present in the repository root, `assembleRelease` signs with the Android debug key.
+- **Local debug sideload (default):** If `keystore.properties` is not present in the repository root, `assembleRelease` falls back to the Android debug key.
 - **Release keystore:** Create `keystore.properties` in the repository root (already listed in `.gitignore`):
   ```properties
   storeFile=release.jks
@@ -39,12 +39,20 @@ To embed a TMDB API key (v3 API Key or v4 Read Access Bearer Token) into `BuildC
   ```
 - **Strict CI enforcement:** Passing `-PrequireReleaseSigning=true` fails the build if `keystore.properties` is missing, preventing accidental debug-signed releases.
 
-## GitHub Actions Release Pipeline
+## GitHub Actions Automatic 3-Channel Pipeline
 
-The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs on `v*` tag pushes or manual `workflow_dispatch`:
+The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs automatically on pushes to `develop`, `main`/`master`, `v*` tags, or manual `workflow_dispatch` (no manual inputs required):
 
+| Branch / Trigger | Tag & `VERSION_NAME` | APK Artifact | `versionCode` | GitHub Channel |
+| :--- | :--- | :--- | :--- | :--- |
+| **`feature/*`, `hotfix/*`, `fix/*`** (`workflow_dispatch`) | `v<ver>-testing.<N>` | `androidtv-launcher-v<ver>-<N>-testing.apk` | `M*1000000 + m*10000 + p*100 + N` | Pre-release |
+| **`develop`** (push / merged PR) | `v<ver>-develop.<N>` | `androidtv-launcher-v<ver>-<N>-develop.apk` | `M*1000000 + m*10000 + p*100 + N` | Pre-release |
+| **`main` / `master`** (push / merged PR) | `v<ver>` | `androidtv-launcher-v<ver>-release.apk` | `M*1000000 + m*10000 + p*100 + 99` | **Latest (Stable)** |
+
+### Pipeline Steps
 1. Sets up JDK 21, Gradle cache, and Android SDK `37.1`.
-2. Decodes the release keystore from GitHub Secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`, optional `KEY_ALIAS`).
-3. Runs `:app:testDebugUnitTest` and `:app:lintRelease` (uploads Lint reports artifact and writes a summary table).
-4. Builds the signed release APK (`-PappVersionName=... -PrequireReleaseSigning=true -PtmdbApiKey=...`), verifies the signature with `apksigner`, inspects badging with `aapt2`, confirms `assets/dexopt/baseline.prof` is packaged for ART `speed-profile`, and generates a `.sha256` checksum.
-5. Publishes a GitHub Release (`master` / clean tags → Latest Stable `androidtv-launcher-v<semver>-release.apk`; `develop` / `-*` tags → Pre-release `v<semver>-testing.<N>` / `androidtv-launcher-v<semver>-develop-<N>.apk` with a per-version build counter) and optionally sends the APK to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+2. Decodes the release keystore from GitHub Secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+3. Resolves the version, tag, channel, and monotonic `versionCode` (`-PappVersionName`, `-PappVersionCode`).
+4. Runs `:app:testDebugUnitTest` and `:app:lintRelease` (uploads Lint reports artifact and writes a summary table).
+5. Builds the signed release APK (`-PrequireReleaseSigning=true -PtmdbApiKey=...`), verifies the signature with `apksigner`, inspects badging with `aapt2`, confirms `assets/dexopt/baseline.prof` is packaged for ART `speed-profile`, and generates a `.sha256` checksum.
+6. Publishes the GitHub Release (used directly by the launcher's built-in OTA updater) and optionally sends the APK to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).

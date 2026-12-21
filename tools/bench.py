@@ -181,6 +181,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="A/B 60 FPS ADB benchmark for Android TV Launcher.")
     parser.add_argument("--serial", default=os.environ.get("ADB_SERIAL", ""), help="ADB serial (e.g. 10.10.1.141:5555)")
     parser.add_argument("--series", type=int, default=1, help="Number of D-Pad burst runs (median reported)")
+    parser.add_argument("--settle", type=float, default=4.0, help="Seconds to sleep between bursts so frames/IO settle")
     parser.add_argument("--compile", action="store_true", help="Run `cmd package compile -m speed-profile -f` first")
     parser.add_argument("--out", help="Write JSON results to this file")
     parser.add_argument("--compare", nargs=2, metavar=("BASE_JSON", "CURR_JSON"), help="Compare two saved benchmark JSONs")
@@ -203,8 +204,12 @@ def main() -> int:
     dexopt = dexopt_m.group(1) if dexopt_m else "unknown"
 
     cold_ms = measure_cold_start(args.serial)
+    if args.settle > 0:
+        time.sleep(args.settle)
     runs = []
     for idx in range(args.series):
+        if idx > 0 and args.settle > 0:
+            time.sleep(args.settle)
         print(f"Running D-Pad burst {idx + 1}/{args.series}...")
         runs.append(run_dpad_burst(args.serial))
 

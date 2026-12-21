@@ -381,8 +381,19 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     fun setForeground(active: Boolean) {
         val wasActive = isForeground.value
         isForeground.value = active
-        if (active && !wasActive && firstFrameReady.value) {
-            refreshExpiredCatalogsAsync()
+        if (active && !wasActive) {
+            // Si el usuario vuelve desde el instalador del sistema (canceló o falló la instalación),
+            // desbloqueamos el diálogo OTA devolviéndolo al estado Prompt para que pueda reintentar o salir.
+            _otaDialogState.update { current ->
+                if (current?.phase is OtaDialogPhase.Installing) {
+                    current.copy(phase = OtaDialogPhase.Prompt)
+                } else {
+                    current
+                }
+            }
+            if (firstFrameReady.value) {
+                refreshExpiredCatalogsAsync()
+            }
         }
     }
 

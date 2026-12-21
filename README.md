@@ -25,7 +25,7 @@
 
   <p align="center">
     An immersive, ad-free, <b>60 FPS</b> <b>Android TV 14+</b> home screen built with <b>Jetpack Compose</b>, <b>Material 3 Expressive</b>, and <b>Compose for TV</b>.<br>
-    Full-screen contextual wallpapers, Jellyfin &amp; streaming release carousels, color-reactive glowing dock, WireGuard VPN indicator, and NAND-friendly RAM caching.<br>
+    Full-screen contextual wallpapers, native Jellyfin &amp; TMDB release carousels, color-reactive glowing dock, WireGuard VPN indicator, built-in OTA updates, and NAND-friendly RAM caching.<br>
     Maintained by <a href="https://github.com/azagramac"><b>@azagramac</b></a>.
   </p>
 </div>
@@ -44,43 +44,67 @@
 
 ---
 
-## ✨ Highlights
+## ✨ Features
 
 ### 🎨 Immersive 3-Layer Material 3 Expressive Home
 - **Full-Screen Dynamic Ambient Wallpaper:**
-  - **Streaming Platforms (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime):** Shows a 16:9 backdrop of the featured or focused title with dual readability scrims.
-  - **Jellyfin Local Media Server:** Renders a tilted diagonal poster collage (`-14°`) from your recently added movies and series.
-  - **Apps Without Feeds (YouTube, TDT Spain, TV, Google Play, Spotify):** Blends each app's official Leanback artwork softly in the upper-right over deep `#0B0E11`—zero clutter, zero boxes, zero *"Open app"* button.
-- **Color-Reactive Glowing Dock & Unified App Grid:** Every app card displays a crisp dual-color gradient border (e.g., Jellyfin violet → cyan, Disney+ teal → green, Prime Video blue) and a balanced elliptical outer glow contained cleanly within dock spacing—zero neighbor tinting or square clipping.
+  - **Streaming Platforms (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime):** Clean 16:9 TMDB backdrops with dual readability scrims and static `10 s` automatic rotation while idle.
+  - **Jellyfin Local Media Server:** Tilted diagonal poster collage (`-14°`) generated directly from your local movies and series via Android TV's native `TvProvider`.
+  - **Apps Without Feeds (YouTube, TDT Spain, TV, Google Play, Spotify):** Softly blends each app's official Leanback artwork in the upper-right over deep `#0B0E11`—zero clutter, zero boxes, zero *"Open app"* button.
+- **Color-Reactive Glowing Dock & Unified App Grid:** Every app card displays a crisp dual-color gradient border (e.g., Jellyfin violet → cyan, Disney+ teal → green, Prime Video blue) and a subtle elliptical SDF outer glow contained cleanly inside dock spacing—zero neighbor tinting or square clipping.
+- **Automatic Dark/Light Apps View:** The dedicated **Apps** tab uses a clean backdrop-free grid with **Automatic (solar)**, **Dark**, and **Light** theme modes selectable from Quick Settings.
 - **Customizable & Multilingual:** Switch between **Rounded**, **Squircle**, and **Classic** card shapes. Localized in **8 languages** — English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, and Japanese.
 
-### 📺 Contextual Carousels, In-App Provider Setup & D-Pad Ergonomics
-- **Configure Jellyfin & TMDB Directly on TV:** Enter your Jellyfin server URL/API key and TMDB API key/token right from **Quick Settings → Content providers** (works smoothly with the Google TV phone remote keyboard)—no JSON editing or ADB needed.
-- **Total Per-App Isolation & Cold-Boot Self-Healing:** Parallel `SupervisorJob` prewarming, strict `2.5 s` HTTP timeouts with immediate socket cancellation, RAM negative-cache cooldowns (`60 s` NAS / `30 s` TMDB), and automatic image/feed recovery the instant Wi-Fi or Ethernet connects after a reboot.
-- **Smooth tvOS-Style Navigation & Move Mode:** Cushioned scrolling (`TvSmoothBringIntoViewSpec`) in **Home** and **Apps**, direct `DPAD_UP`/`DPAD_DOWN` between dock, carousel, and top bar, and in-place dock reordering (**Move Mode**).
-- **Compact Quick Settings & WireGuard VPN Badge:** Shows a compact green lock **`VPN`** badge next to the Wi-Fi/Ethernet icon **only when a VPN (`TRANSPORT_VPN` / WireGuard) is active**, plus direct system shortcuts (Network, All Apps, System Settings, auto-detected Developer Options) and one-click JSON backup/restore (`tv_launcher_backup.json`).
+### 📺 Contextual Carousels, Providers & D-Pad Ergonomics
+- **Zero-Config Native Jellyfin + Optional TMDB:** Jellyfin integrates natively through Android TV channels (`READ_TV_LISTINGS`) with **no server URL or API key required**. Optional TMDB catalogs for streaming platforms are configured right on the TV under **Settings → Content providers → TMDB API** (works smoothly with the Google TV phone remote keyboard).
+- **Smooth tvOS-Style Navigation & Move Mode:** Cushioned horizontal scrolling (`TvSmoothBringIntoViewSpec`) in **Home** and **Apps**, deterministic `DPAD_UP` / `DPAD_DOWN` navigation between dock, carousel, and top bar, and in-place dock reordering (**Move Mode**).
+- **Compact Quick Settings & WireGuard VPN Badge:** Displays a green lock **`VPN`** badge next to the Wi-Fi/Ethernet icon **only when a VPN (`TRANSPORT_VPN` / WireGuard) is active**, plus direct system shortcuts (Network, All Apps, System Settings, auto-detected Developer Options) and one-click JSON backup/restore (`tv_launcher_backup.json`).
+- **Built-In Material 3 Expressive OTA Updater:** Checks GitHub Releases once per reboot (5 minutes after boot + `20 s` post-launch quiet window), stays branch-aware and downgrade-safe, uses `LinearWavyProgressIndicator`, handles Android TV 14 install cancellation gracefully, and cleans up cached APKs automatically.
 
-### ⚡ Verified 60 FPS on Modest TV GPUs & NAND Flash Longevity
-- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Full-screen wallpapers (`960×540` `RGB_565` → `HARDWARE` with `170 ms` zero-FBO, zero-overdraw blend), subtle SDF card halos (`96×64` `HARDWARE`), and a fixed-height zero-bounce `120 ms` contextual carousel resolve cached app previews synchronously in **`0–1 ms`** (zero debounce) with proactive Coil `MemoryCache` thumbnail prewarming.
-- **Zero Root/Dock Recompositions & Smart `MemoryTrimPolicy`:** Isolated `StateFlow`s keep D-Pad moves off the root composable, and VRAM caches are released only when backgrounded under memory pressure—never while Home is on screen.
-- **NAND Flash Protection:** Coil 3 runs **RAM-only** (`CachePolicy.DISABLED`, 25% heap cache), feedless apps cache `emptyList()` in RAM, and JSON metadata writes to disk only when content actually changes (24 h TMDB / 2 h Jellyfin TTL).
-- **R8 + Automatic ART `speed-profile`:** Ships minified, resource-shrunk, and bundled with `assets/dexopt/baseline.prof` (`androidx.profileinstaller`), automatically compiled to `speed-profile` by Android 14 on first idle.
+### ⚡ Verified 60 FPS Performance & NAND Flash Longevity
+- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Full-screen wallpapers (`640×360` `RGB_565` → `HARDWARE`), off-UI SDF card halos (`96×64` `HARDWARE`), and lightweight `Box` + `drawWithCache` carousel/dock cards resolve cached previews synchronously in **`0–1 ms`** with zero debounce.
+- **Static Idle Wallpapers (`0.0 %` CPU):** Zero continuous animation loops at rest; only TMDB-backed streaming apps rotate static backdrops every `10 s` with a `500 ms` crossfade, resetting on any D-Pad input and cancelling when backgrounded.
+- **Per-App Isolation & Cold-Boot Self-Healing:** Parallel `SupervisorJob` prewarming, strict HTTP timeouts, RAM negative-cache cooldowns, and automatic recovery the instant Wi-Fi or Ethernet connects after a reboot.
+- **Smart `MemoryTrimPolicy` & NAND Protection:** Isolated `StateFlow`s prevent root/dock recompositions, VRAM caches are freed only when backgrounded under pressure, Coil 3 runs **RAM-only** (`CachePolicy.DISABLED`), feedless apps cache `emptyList()` in RAM, and metadata/OTA state (`.version`) write to disk only when meaningful fields actually change.
+- **R8 + Full-Package Baseline Profile:** Ships minified, resource-shrunk, and bundled with `baseline-prof.txt` covering hot Compose/Coil paths for automatic ART **`speed-profile`** compilation on Android 14.
+
+---
+
+## 🆕 What's New in `v1.1.1`
+
+- **Native Jellyfin (zero token / URL):** Reads directly from Android TV `TvProvider`, prioritizes `TYPE_MOVIE` ahead of series/seasons/episodes in newest-first order (`_ID` ascending), isolates Coil poster cache keys (`sw|...`) and throttles collage baking (`6` unique posters, `2` at a time), preserves RAM cache on app return, and debounces `ContentObserver` bursts (`750 ms` silent diff ignoring volatile `_ID`).
+- **Material 3 Expressive OTA Updater:** Compact 1080p/4K-scaled modal with channel pill (**Stable** / **Pre-release**), `LinearWavyProgressIndicator`, downgrade protection, 48 h `.version` dismissal state, safe installer cancellation recovery (`Back` / cancel never traps the dialog), and automatic cleanup of residual APKs.
+- **Static zero-CPU wallpapers & clean backdrops:** Removed continuous Ken Burns loop; added exclusive `10 s` rotation for TMDB-backed apps and restricted full-screen backdrops to clean 16:9 images (keeping `TvProvider` art strictly inside cards).
+- **Official adaptive icon:** Monochrome-ready vector/adaptive icon integrated as the launcher icon and reused inside the OTA dialog.
+- **Lightweight Compose cards & off-UI halo baking:** Replaced `tv.material3.Surface` in `MediaPreviewCard` and `AppDockCard` with lightweight `Box` + `drawWithCache`, positional `LazyRow` slot reuse, and lazy `Dispatchers.Default` SDF halo baking.
+- **TMDB dialog D-Pad fix:** Pressing `DPAD_DOWN` from the API key field jumps straight to **Save**.
 
 ---
 
 ## 📊 Verified Performance (Nokia Streaming Box 8010 · Mali-G31 MP2 · 1080p@60 Hz)
 
-Measured across an identical Home (dock + carousel) and Apps (horizontal + vertical) D-Pad burst with [`tools/bench.py`](tools/bench.py) (`dumpsys gfxinfo framestats`):
+Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts using [`tools/bench.py`](tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`):
 
-| Metric | Initial Baseline (Build 13) | Pre-Baked GPU (`v1.0.1` · Build 2) | Improvement |
-| --- | :---: | :---: | :---: |
-| **Frames rendered (10 s)** | 261 *(Build 15)* | **509** | **+95%** |
-| **Janky frames** | 85.96% | **2.63%** *(2.14% hot)* | **32.7× – 40.2× lower** |
-| **Missed Vsync** | 140 *(Build 15)* | **0** | **100% eliminated** |
-| **Slow bitmap uploads** | 2 *(Build 14)* | **0** | **0 uploads** |
-| **Total P50 / P90 / P95 / P99** | 113 / 212 / 267 / 400 ms | **20 / 23 / 26 / 53 ms** | **5.7× – 10.3× faster** |
-| **GPU P50 / P90 / P95 / P99** | > 50 ms *(Build 15)* | **10 / 13 / 14 / 15 ms** | **99.8% ≤ 15 ms · 60 FPS** |
-| **Cached preview latency** | ~100 ms *(debounce)* | **0–1 ms** | **RAM sync hit** |
+| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` | **`v1.1.1`** | Budget / Target |
+| :--- | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | **294 ms** | ≤ 310 ms |
+| **Frames rendered (10 s burst)** | 509 | 595 | **595** | ≥ 500 |
+| **Janky frames** | 2.63% | 6.61% | **3.76%** *(R2)* | < 5.0% |
+| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | **0 / 0** ✅ *(R2)* | 0 / 0 |
+| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | **20 / 28 / 32 / 69 ms** *(R3)* | — |
+| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | **11 / 13 / 13 / 14 ms** ✅ *(R3)* | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 21.39 MB | **20.08 MB** ✅ | Low VRAM |
+| **Cached preview latency** | 0–1 ms | 0–1 ms | **0 ms** ✅ | 0–1 ms |
+
+### Reproduce the benchmark
+```bash
+# Requires Python 3 + adb connected to your Android TV box
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.1.json
+
+# Optional: compare two saved benchmark runs side-by-side
+python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
+```
+*(Add `--compile` only right after an `adb install -r` to trigger `speed-profile` immediately; Android 14 applies it automatically on idle. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#how-to-reproduce-the-benchmarks) for idle CPU checks and full details.)*
 
 ---
 
@@ -92,6 +116,7 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 | **CPU Architecture (ABI)** | **`arm64-v8a`** & **`armeabi-v7a`** |
 | **Target Hardware** | Android TV / Google TV boxes & TVs (profiled on Nokia Streaming Box 8010 / Amlogic S905X4-K / Mali-G31 MP2) |
 | **Input** | Standard TV D-Pad remote (`OK`, `Menu`, `Long-Press OK`, `Back`, `Home`) |
+| **Languages** | English, Spanish (Spain), French, German, Portuguese, Italian, Chinese, Japanese |
 
 ---
 
@@ -101,11 +126,12 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 2. Install via ADB and set as default Home screen (fully reversible back to `com.google.android.tvlauncher`):
    ```bash
    adb connect <TV_BOX_IP>:5555
-   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.0.1-release.apk
+   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.1-release.apk
+   adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
    adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
    adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
    ```
-3. *(Optional)* Configure **Jellyfin** and **TMDB** directly on the TV under **Settings → Content providers** ([step-by-step guide](docs/PROVIDERS.md)).
+3. *(Optional)* Configure **TMDB** for streaming apps under **Settings → Content providers → TMDB API** ([guide](docs/PROVIDERS.md)). **Jellyfin works automatically** with no token once `READ_TV_LISTINGS` is granted and channels are enabled inside the Jellyfin app.
 
 ---
 
@@ -113,15 +139,15 @@ Measured across an identical Home (dock + carousel) and Apps (horizontal + verti
 
 | Document | Contents |
 | --- | --- |
-| **[Architecture & Benchmarks](docs/ARCHITECTURE.md)** | 3-layer Compose TV architecture, manual DI (`TvLauncherContainer`), pre-baked GPU pipeline, NAND preservation, `MemoryTrimPolicy`, and full Build 13 → `v1.0.1` benchmark history |
-| **[Content Providers (Jellyfin & TMDB)](docs/PROVIDERS.md)** | Step-by-step guide to obtain Jellyfin & TMDB keys, configure them from Quick Settings, and how automatic `speed-profile` works |
-| **[ADB Deployment, Profiling & Revert](docs/DEPLOYMENT.md)** | ADB install, replacing/reverting `com.google.android.tvlauncher`, `speed-profile`, `TvLauncherDiag` logcat, and automated A/B benchmarking with [`tools/bench.py`](tools/bench.py) |
-| **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1`, `TMDB_API_KEY` & keystore signing, Baseline Profile verification, and GitHub Actions release workflow |
+| **[Architecture & Benchmarks](docs/ARCHITECTURE.md)** | 3-layer Compose TV architecture, pre-baked GPU pipeline, static 10 s TMDB rotation, native Jellyfin `TvProvider`, OTA updater & `.version` state, NAND preservation, and benchmark history |
+| **[Content Providers (Jellyfin & TMDB)](docs/PROVIDERS.md)** | How native Jellyfin works (no token needed), step-by-step TMDB API setup, backup/restore, and automatic `speed-profile` |
+| **[ADB Deployment, OTA & Revert](docs/DEPLOYMENT.md)** | ADB install, `READ_TV_LISTINGS`, replacing/reverting `com.google.android.tvlauncher`, testing OTA via ADB, `TvLauncherDiag` logcat, and [`tools/bench.py`](tools/bench.py) |
+| **[Building & CI/CD](docs/BUILDING.md)** | JDK 21 & Android SDK `37.1`, `TMDB_API_KEY` & keystore signing, automatic 3-channel naming (`testing`, `develop`, `release`), and monotonic `versionCode` |
 
 ---
 
 ## 🔒 Privacy & Status
 
-- **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (your own local Jellyfin server and optional TMDB API key).
-- **Current Version:** `v1.0.1` (`master` for stable releases, `develop` for testing pre-releases).
+- **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (optional TMDB API key and one-per-boot GitHub Releases OTA check).
+- **Current Target Release:** `v1.1.1` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
 - **Maintainer:** [@azagramac](https://github.com/azagramac)
