@@ -112,7 +112,8 @@ class TvPreviewRepository(context: Context) {
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (observer != null) return
-            // Mantiene intacta la caché en RAM al volver de otras apps (0 IPCs y 0 parpadeos).
+            // Mantiene intacta la caché en RAM al volver de otras apps (0 ms y 0 parpadeos)
+            // y programa un diff silencioso en IO por si Jellyfin cambió TvProvider en segundo plano.
             val o = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
                     scheduleDebouncedInvalidation()
@@ -124,6 +125,7 @@ class TvPreviewRepository(context: Context) {
                 resolver.registerContentObserver(TvContractCompat.Channels.CONTENT_URI, true, o)
             }
             observer = o
+            scheduleDebouncedInvalidation()
         } else {
             mainHandler.removeCallbacks(pendingInvalidationRunnable)
             observerDiffJob?.cancel()
@@ -559,7 +561,8 @@ class TvPreviewRepository(context: Context) {
          *  - Permite películas (TYPE_MOVIE) y bloque de series (TYPE_TV_SERIES, TYPE_TV_SEASON, TYPE_TV_EPISODE).
          *  - En WatchNext prioriza películas o elementos con progreso real (descarta series/episodios sin progreso).
          *  - Películas siempre por delante del bloque de series; dentro del mismo bloque, WatchNext con progreso,
-         *    luego weight descendente, engagementTimeMs descendente e _ID descendente.
+         *    luego weight descendente, engagementTimeMs descendente e _ID ascendente (Jellyfin inserta por
+         *    bulkInsert en orden /Items/Latest: el índice 0 / _ID más bajo es el añadido más recientemente).
          */
         internal fun sortJellyfinCandidates(
             candidates: List<JellyfinCandidate>,
@@ -581,7 +584,7 @@ class TvPreviewRepository(context: Context) {
                         .thenByDescending { if (it.isWatchNext && it.hasProgress) 1 else 0 }
                         .thenByDescending { it.weight }
                         .thenByDescending { it.engagementTimeMs }
-                        .thenByDescending { it.id },
+                        .thenBy { it.id },
                 )
                 .distinctBy { it.dedupeKey }
                 .map { it.item }
@@ -589,7 +592,11 @@ class TvPreviewRepository(context: Context) {
                 .toList()
         }
 
-        /** Comparación ligera de firma para evitar invalidaciones y parpadeos si los datos no han cambiado. */
+        /**
+         * Comparación ligera de firma para evitar invalidaciones y parpadeos si los datos no han cambiado.
+         * No compara `id` porque Jellyfin borra y re-inserta filas en cada sync generando nuevos `_ID`
+         * para las mismas películas/series.
+         */
         internal fun samePreviewList(
             a: List<PreviewMediaItem>,
             b: List<PreviewMediaItem>,
@@ -598,8 +605,7 @@ class TvPreviewRepository(context: Context) {
             for (i in a.indices) {
                 val x = a[i]
                 val y = b[i]
-                if (x.id != y.id ||
-                    x.title != y.title ||
+                if (x.title != y.title ||
                     x.posterUrl != y.posterUrl ||
                     x.playbackProgress != y.playbackProgress ||
                     x.deepLinkUri != y.deepLinkUri

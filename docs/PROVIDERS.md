@@ -1,43 +1,62 @@
-# Content Providers Guide (Jellyfin & TMDB)
+# Content Providers Guide (Native Jellyfin & TMDB)
 
-You can configure **Jellyfin** and **TMDB** directly from the TV interface (**Settings → Content providers**) — no JSON editing or ADB required.
+Starting with the **`v1.1.x`** series, **Jellyfin uses native Android TV integration** (`TvProvider` / `READ_TV_LISTINGS`) — **no server URL, no user ID, and no API token are required** inside the launcher. **TMDB** remains optional and recommended for streaming platforms (**Prime Video**, **Disney+**, **Netflix**, **Max**, **Apple TV+**, **SkyShowtime**) to unlock clean 16:9 backdrops and automatic 10-second wallpaper rotation.
 
 > [!TIP]
-> Typing long API keys with a TV D-Pad is slow. Open the **Google TV** app on your phone (or Android TV Remote), tap the **keyboard icon**, and paste the URL/token directly into the TV text field.
+> When entering your TMDB key on TV, open the **Google TV** app on your phone (or Android TV Remote), tap the **keyboard icon**, and paste the key directly into the TV dialog. Press **DPAD_DOWN** to jump straight to **Save**.
 
 ---
 
-## 1. Jellyfin (Local Library & Diagonal Poster Collage)
+## 1. Jellyfin (Native Android TV Integration — No Token Needed)
 
-Connecting your local Jellyfin server enables the *"Recently added in Jellyfin"* carousel (Movies & Series with playback progress bars), the tilted diagonal poster collage wallpaper, and direct deep-linking into `StartupActivity`.
+You no longer need to create or paste a Jellyfin API key in **Android TV Launcher**.
 
-### How to get your Jellyfin API Key
-1. Open your Jellyfin web interface (e.g. `http://192.168.1.100:8096`) and log in as an administrator.
-2. Go to **Dashboard** (top-left menu) → **Advanced** → **API Keys**.
-3. Click the **`+`** button, name it `Android TV Launcher`, and save.
-4. Copy the generated **API Key** (32-character hex token).
+### How it works
+1. Grant the launcher Android TV's listings permission (requested automatically on first launch, or via ADB):
+   ```bash
+   adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
+   ```
+2. Inside the **Jellyfin Android TV** app, enable its home-screen channel / recommendations (*Settings → Integration / Home screen*).
+3. **Android TV Launcher** reads Jellyfin's `WatchNext` and `PreviewPrograms` entries natively and:
+   - Displays the **"Recently added in Jellyfin"** carousel and the tilted diagonal poster collage (`-14°`).
+   - Prioritizes **movies (`TYPE_MOVIE`)** ahead of **series, seasons, and episodes** (`TYPE_TV_SERIES`, `TYPE_TV_SEASON`, `TYPE_TV_EPISODE`).
+   - Preserves Jellyfin's `/Items/Latest` insertion order (**ascending `_ID`**, so the newest added movies appear first).
+   - Keeps `WatchNext` entries with active playback progress (`playbackProgress != null`) and filters out unrelated types (such as music albums).
+   - Preserves the RAM cache when returning from other apps and applies a **`750 ms` debounced silent diff** on `ContentObserver` updates (zero flicker).
 
-### How to enter it in the launcher
-1. On your TV, go to **Settings** (top bar) → **Content providers → Jellyfin server**.
-2. Fill in:
-   - **Server URL:** e.g. `http://192.168.1.100:8096` (include `http://` or `https://` and port, no trailing slash needed).
-   - **API Key / Token:** paste the token from step 4.
-   - **User ID:** *(Optional)* leave blank to auto-detect the first user on your server.
-3. Select **Save**. The launcher immediately invalidates any cached/offline state and loads your library in the background.
+### Known Issue: `org.jellyfin.androidtv 0.20.2` (`versionCode 200299`) + Music Library
+When a **Music** library is included in a user's Jellyfin home-screen preferences, **`org.jellyfin.androidtv 0.20.2`** publishes the exact same 50 music albums across all three preview channels (`Últimos contenidos`, `Películas`, and `Nuevos episodios`) with `COLUMN_TYPE = 6` (`TYPE_CHANNEL`):
+- **Symptom in the launcher:** Only **4 series episodes** from `Siguiente` (`WatchNext` / `TYPE_TV_EPISODE`) appear, **0 movies** are shown, and `TvLauncherDiag` reports:
+  ```text
+  jellyfinScan | pkg=org.jellyfin.androidtv raw=157 watchNext=4 movies=0 series=8 types=6:153 final=4
+  ```
+- **Fix (in Jellyfin Web, no launcher changes needed):**
+  1. Open `http://<JELLYFIN_HOST>:8096/web/#/mypreferenceshome` (or **`≡` → Settings → Home**).
+  2. Locate the **Music** (`Música`) library and **uncheck** it from home-screen sections / latest media (keep **Movies** and **Shows** checked).
+  3. Click **Save**.
+  4. Force-close and reopen **Jellyfin** on the TV so `LeanbackChannelWorker` re-runs and refreshes `TvProvider`.
+- **Verified result on Nokia Streaming Box 8010 (`org.jellyfin.androidtv 0.20.2`):**
+  ```text
+  jellyfinScan | pkg=org.jellyfin.androidtv raw=111 watchNext=4 movies=96 series=17 types=6:2 final=12
+  ```
+  All **12 cards** populate immediately with the newest added movies first (and `types=6:2` leaves only the `Movies` and `Shows` library shortcuts in *My Media*).
 
 > [!NOTE]
-> If your NAS is powered off or unreachable, Jellyfin times out cleanly in `2.5 s`, activates a `60 s` RAM cooldown, and falls back to the soft brand wallpaper (`AmbientBrandOnly`) without ever slowing down Prime Video, Disney+, or other apps.
+> If Jellyfin publishes no rows or the NAS is offline, the launcher falls back cleanly to the soft brand wallpaper (`AmbientBrandOnly`) without affecting Prime Video, Disney+, or any other app.
 
 ---
 
 ## 2. TMDB API (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime)
 
-On Android TV 14, `TvProvider` restricts third-party launchers from reading other apps' channels. Configuring a free personal **TMDB** key unlocks trending & new-release carousels (`es-ES` / `ES`) and full-screen 16:9 backdrops for supported streaming apps.
+On Android TV 14, third-party apps often embed promotional badges (*"New movie"*, *"Top 10"*) inside their `TvProvider` thumbnails. When a **TMDB API key** is configured, **TMDB takes priority over `TvProvider`** for supported streaming apps so you get:
+- Clean, text-free 16:9 backdrops (`w780` → pre-baked `640×360` `RGB_565` `HARDWARE`).
+- Automatic **10-second static backdrop rotation** (`500 ms` crossfade, paused and reset on any D-Pad input).
+- Spanish (`es-ES` / `ES`) trending & new-release carousels.
 
 ### How to get a free TMDB API Key
 1. Create a free account (or sign in) at [themoviedb.org](https://www.themoviedb.org/).
 2. Go to **Profile → Settings → API** ([themoviedb.org/settings/api](https://www.themoviedb.org/settings/api)).
-3. Request a **Developer** API key (personal / non-commercial use is free and approved immediately).
+3. Request a **Developer** API key (personal / non-commercial use is free).
 4. Copy either:
    - **API Key (v3 auth)** (short 32-character hex key), **or**
    - **API Read Access Token (v4 auth)** (long JWT Bearer token).
@@ -45,23 +64,26 @@ On Android TV 14, `TvProvider` restricts third-party launchers from reading othe
 
 ### How to enter it in the launcher
 1. On your TV, go to **Settings → Content providers → TMDB API**.
-2. Paste your v3 API Key or v4 Read Access Token and select **Save**.
-3. *(Optional for self-builds)*: if the APK was already compiled with `TMDB_API_KEY` in `local.properties` or GitHub Secrets, the drawer shows **Built-in** and works automatically without entering a key. Leaving the field empty uses the built-in key.
+2. Paste your v3 API Key or v4 Read Access Token and press **DPAD_DOWN → Save**.
+3. *(Optional for self-builds)*: if the APK was compiled with `TMDB_API_KEY` in `local.properties` or GitHub Secrets, the drawer shows **Built-in** and works automatically without entering a key. Leaving the field empty falls back to the built-in key.
 
 ---
 
 ## 3. Backup & Portability
 
-Both Jellyfin and TMDB settings are stored locally in Jetpack DataStore and automatically included when you use **Settings → Export / Import** (`tv_launcher_backup.json`), so migrating to another TV box takes one click.
+Settings (pinned apps, card style, theme mode, preview toggles, and TMDB API key) are stored locally in Jetpack DataStore and included when you use **Settings → Export / Import**:
+```text
+Android/data/dev.azagra.tvlauncher/files/Documents/tv_launcher_backup.json
+```
 
 ---
 
 ## 4. Automatic ART `speed-profile` Optimization
 
-Every release APK bundles `assets/dexopt/baseline.prof` + `androidx.profileinstaller`.
-- **Automatic (zero user action):** On first launch, `ProfileInstaller` installs the profile in the background. The first time the TV box is **idle while plugged in** (Android 14's `bg-dexopt-job`), ART automatically compiles the app to **`speed-profile`**.
-- **Cannot be forced from inside the app:** Android restricts `cmd package compile` to `shell`/`root` for security reasons.
-- **Optional instant compilation (ADB):** Only needed if you want `speed-profile` active *immediately* right after sideloading without waiting for the first idle cycle:
+Every release APK bundles an expanded `assets/dexopt/baseline.prof` covering `dev.azagra.tvlauncher/**` and hot Jetpack Compose / Material 3 / Coil paths via `androidx.profileinstaller`.
+- **Automatic (zero user action):** On first launch or OTA update, `ProfileInstaller` installs the profile. During the first idle cycle while plugged in (`bg-dexopt-job`), Android 14 automatically compiles the app to **`speed-profile`**.
+- **Cannot be forced from inside the app:** Android restricts `cmd package compile` to `shell`/`root`.
+- **Optional instant compilation (ADB, testing only):**
   ```bash
   adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher
   ```

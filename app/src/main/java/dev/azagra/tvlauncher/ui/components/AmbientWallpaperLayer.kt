@@ -330,13 +330,18 @@ private fun drawAccentGlow(canvas: Canvas, accentInt: Int) {
 
 private suspend fun drawPosterCollage(context: Context, canvas: Canvas, posterUrls: List<String>): Boolean {
     if (posterUrls.isEmpty()) return false
-    val uniqueUrls = posterUrls.distinct().take(12)
-    val bitmaps = coroutineScope {
-        uniqueUrls.map { url ->
-            async(Dispatchers.IO) { url to loadSoftwareBitmap(context, url, 160, 240) }
-        }.awaitAll().toMap()
+    // 6 pósteres únicos (repetidos en la cuadrícula 6×2) con concurrencia acotada a 2:
+    // evita saturar el ImageProvider de Jellyfin (Bitmap.compress en AsyncTask por IPC).
+    val uniqueUrls = posterUrls.distinct().take(6)
+    val loaded = mutableListOf<Bitmap>()
+    for (batch in uniqueUrls.chunked(2)) {
+        val batchBitmaps = coroutineScope {
+            batch.map { url ->
+                async(Dispatchers.IO) { loadSoftwareBitmap(context, url, 160, 240) }
+            }.awaitAll()
+        }
+        loaded.addAll(batchBitmaps.filterNotNull())
     }
-    val loaded = uniqueUrls.mapNotNull { bitmaps[it] }
     if (loaded.isEmpty()) return false
 
     canvas.withSave {
@@ -444,6 +449,9 @@ private suspend fun loadSoftwareBitmap(context: Context, url: String, w: Int, h:
         .size(w, h)
         .bitmapConfig(Bitmap.Config.RGB_565)
         .allowHardware(false)
+        // Clave separada en Coil MemoryCache: evita sobrescribir las carátulas 396×224 HARDWARE
+        // de las tarjetas Y evita re-pedir los mismos pósteres al ImageProvider de Jellyfin.
+        .memoryCacheKey("sw|$w|$h|$url")
         .build()
     val img = loader.execute(req).image ?: return null
     val bmp = img.toBitmap()

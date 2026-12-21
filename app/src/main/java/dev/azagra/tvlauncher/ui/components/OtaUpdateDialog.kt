@@ -129,7 +129,6 @@ fun OtaUpdateDialog(
     val primary = uiState.result.primaryUpdate
     val stableOption = uiState.result.stableSwitchOption
     val isPrerelease = primary.isPrerelease
-    val isBusy = uiState.phase is OtaDialogPhase.Downloading || uiState.phase is OtaDialogPhase.Installing
 
     val blobColor = if (isPrerelease) PreBlobColor else StableBlobColor
     val blobSoftColor = if (isPrerelease) PreBlobSoftColor else StableBlobSoftColor
@@ -152,11 +151,13 @@ fun OtaUpdateDialog(
         }
     }
 
+    val isDownloading = uiState.phase is OtaDialogPhase.Downloading
+
     Dialog(
-        onDismissRequest = { if (!isBusy) onDismiss() },
+        onDismissRequest = { if (!isDownloading) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isBusy,
+            dismissOnBackPress = !isDownloading,
             dismissOnClickOutside = false,
         ),
     ) {

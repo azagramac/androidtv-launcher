@@ -51,8 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -310,6 +316,7 @@ private fun TmdbConfigDialog(
 ) {
     var key by remember { mutableStateOf(initialKey) }
     val firstFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
     val shape = RoundedCornerShape(28.dp)
 
     Dialog(onDismissRequest = onDismiss) {
@@ -337,7 +344,17 @@ private fun TmdbConfigDialog(
                 onValueChange = { key = it },
                 label = stringResource(R.string.dialog_tmdb_key),
                 accentColor = accentColor,
-                modifier = Modifier.fillMaxWidth().focusRequester(firstFocus),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(firstFocus)
+                    .focusProperties { down = saveFocus }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+                            runCatching { saveFocus.requestFocus() }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    },
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -347,7 +364,7 @@ private fun TmdbConfigDialog(
                     icon = Icons.Rounded.Check,
                     text = stringResource(R.string.action_save),
                     onClick = { onSave(key) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(saveFocus),
                     selected = true,
                     accentColor = accentColor,
                 )
