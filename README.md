@@ -126,16 +126,21 @@ python3 tools/bench.py --compare bench-base.json bench-v1.1.2.json
 
 ## 📥 Download & Quick Install
 
-1. Download the latest signed APK (+ `.sha256`) from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest).
-2. Install via ADB and set as default Home screen (fully reversible back to `com.google.android.tvlauncher`):
-   ```bash
-   adb connect <TV_BOX_IP>:5555
-   adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
-   adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
-   adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
-   adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
-   ```
-3. *(Optional)* Configure **TMDB** for streaming apps under **Settings → Content providers → TMDB API** ([guide](docs/PROVIDERS.md)). **Jellyfin works automatically** with no token once `READ_TV_LISTINGS` is granted and channels are enabled inside the Jellyfin app.
+### Option 1: Direct `.apk` Install (No ADB Required)
+1. Download the latest signed `.apk` from [**GitHub Releases**](https://github.com/azagramac/androidtv-launcher/releases/latest) and install it on your TV (e.g., via USB, *Downloader*, or *Send Files to TV*).
+2. Open **Android TV Launcher** and **accept the TV listings permission (`READ_TV_LISTINGS`)** prompt on first launch (enables native Android TV channels for YouTube, Spotify, and Jellyfin when no API key is set).
+3. Press the **Home** button on your remote and choose **Android TV Launcher → Always** *(if your TV firmware blocks the chooser, use Option 2 below)*.
+4. **Automatic optimization:** Android 14 compiles the bundled Baseline Profile (`speed-profile`) automatically during the first idle cycle — no manual commands needed.
+5. *(Optional)* Configure **Jellyfin API Key** and/or **TMDB API Key** under **Settings → Content providers** ([guide](docs/PROVIDERS.md)). Future updates arrive automatically via the **built-in OTA updater** and preserve all your settings.
+
+### Option 2: Install via ADB (Power Users / Stock Launcher Override)
+```bash
+adb connect <TV_BOX_IP>:5555
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
+adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
+adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
+adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
+```
 
 ---
 
