@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.bitmapConfig
@@ -444,6 +445,9 @@ private suspend fun loadSoftwareBitmap(context: Context, url: String, w: Int, h:
         .size(w, h)
         .bitmapConfig(Bitmap.Config.RGB_565)
         .allowHardware(false)
+        // Evita sobrescribir las carátulas 396×224 HARDWARE de las tarjetas en Coil MemoryCache:
+        // el resultado final ya se cachea en VRAM dentro de bakedWallpaperCache.
+        .memoryCachePolicy(CachePolicy.DISABLED)
         .build()
     val img = loader.execute(req).image ?: return null
     val bmp = img.toBitmap()

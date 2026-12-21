@@ -590,7 +590,11 @@ class TvPreviewRepository(context: Context) {
                 .toList()
         }
 
-        /** Comparación ligera de firma para evitar invalidaciones y parpadeos si los datos no han cambiado. */
+        /**
+         * Comparación ligera de firma para evitar invalidaciones y parpadeos si los datos no han cambiado.
+         * No compara `id` porque Jellyfin borra y re-inserta filas en cada sync generando nuevos `_ID`
+         * para las mismas películas/series.
+         */
         internal fun samePreviewList(
             a: List<PreviewMediaItem>,
             b: List<PreviewMediaItem>,
@@ -599,8 +603,7 @@ class TvPreviewRepository(context: Context) {
             for (i in a.indices) {
                 val x = a[i]
                 val y = b[i]
-                if (x.id != y.id ||
-                    x.title != y.title ||
+                if (x.title != y.title ||
                     x.posterUrl != y.posterUrl ||
                     x.playbackProgress != y.playbackProgress ||
                     x.deepLinkUri != y.deepLinkUri
