@@ -11,6 +11,10 @@ on:
       - master
     tags:
       - 'v*'
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '.github/FUNDING.yml'
   workflow_dispatch:
 
 env:
