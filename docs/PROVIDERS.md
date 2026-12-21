@@ -1,15 +1,29 @@
-# Content Providers Guide (Native Jellyfin & TMDB)
+# Content Providers Guide (Jellyfin & TMDB — `v1.1.2`)
 
-Starting with the **`v1.1.x`** series, **Jellyfin uses native Android TV integration** (`TvProvider` / `READ_TV_LISTINGS`) — **no server URL, no user ID, and no API token are required** inside the launcher. **TMDB** remains optional and recommended for streaming platforms (**Prime Video**, **Disney+**, **Netflix**, **Max**, **Apple TV+**, **SkyShowtime**) to unlock clean 16:9 backdrops and automatic 10-second wallpaper rotation.
+Starting with **`v1.1.2`**, **Jellyfin supports dual mode**:
+1. **Direct Jellyfin API (recommended):** Configure **Server URL + API Key** in **Settings → Content providers → Jellyfin API Key** for instant `< 1 s` loading, crisp `16:9` cards, and zero CPU overhead on the TV box.
+2. **Native Android TV fallback (zero config):** If URL or API key are left empty, the launcher automatically reads Jellyfin through Android TV's native `TvProvider` (`READ_TV_LISTINGS`), controlled inside the Jellyfin TV app.
+
+**TMDB** remains optional and recommended for streaming platforms (**Prime Video**, **Disney+**, **Netflix**, **Max**, **Apple TV+**, **SkyShowtime**) to unlock clean 16:9 backdrops and automatic 10-second wallpaper rotation.
 
 > [!TIP]
-> When entering your TMDB key on TV, open the **Google TV** app on your phone (or Android TV Remote), tap the **keyboard icon**, and paste the key directly into the TV dialog. Press **DPAD_DOWN** to jump straight to **Save**.
+> When entering keys on TV, open the **Google TV** app on your phone (or Android TV Remote), tap the **keyboard icon**, and paste directly into the dialog.
 
 ---
 
-## 1. Jellyfin (Native Android TV Integration — No Token Needed)
+## 1. Jellyfin
 
-You no longer need to create or paste a Jellyfin API key in **Android TV Launcher**.
+### Option A: Direct Jellyfin Server API (Recommended — `v1.1.2`)
+1. In Jellyfin Web, go to **Dashboard → API Keys** and create a key.
+2. On your TV, go to **Settings → Content providers → Jellyfin API Key**.
+3. Enter:
+   - **Server URL:** HTTP or HTTPS address. If no scheme is given, `http://` is assumed; if no port is given, port **`8096`** is used automatically. If you specify a port after the host/IP, that port takes priority.
+   - **API Key / Token:** The key created in Jellyfin (the first user is auto-detected).
+4. Press **Save**.
+5. **Offline safety:** If the Jellyfin server is unreachable, requests time out cleanly (`2 s` connect / `2.5 s` read / `3 s` total) with a `60 s` RAM cooldown fallback to `AmbientBrandOnly` — never blocking the launcher or spiking CPU.
+
+### Option B: Native Android TV Integration (Fallback when unconfigured)
+If you leave **Server URL** and **API Key** empty, no token is needed:
 
 ### How it works
 1. Grant the launcher Android TV's listings permission (requested automatically on first launch, or via ADB):
