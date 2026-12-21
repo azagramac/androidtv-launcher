@@ -10,13 +10,13 @@ Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), e
 |---|---|
 | `applicationId` / `namespace` | `dev.azagra.tvlauncher` |
 | `minSdk` / `targetSdk` / `compileSdk` | `34` / `34` / `37.1` |
-| Gradle / AGP / Kotlin | `9.8.2` / `9.5.0` / `2.4.21` |
-| Compose BOM | `2026.11.01` |
+| Gradle / AGP / Kotlin | `9.8.2` / `9.5.3` / `2.5.0` |
+| Compose BOM | `2026.12.00` |
 | Material 3 / Compose for TV | `1.5.0` (Expressive) / `1.1.0` |
 | Image Loading | Coil 3 (`3.7.0`, OkHttp fetcher, RAM-only cache) |
-| Persistence | Jetpack DataStore Preferences (`1.1.7`) + flat `filesDir/.version` (OTA state) |
+| Persistence | Jetpack DataStore Preferences (`1.3.0`) + flat `filesDir/.version` (OTA state) |
 | TV Channels | `androidx.tvprovider` (`1.1.0`) — native Jellyfin integration |
-| Dynamic Color | `androidx.palette` (`1.0.0`) |
+| Dynamic Color | `androidx.palette` (`1.1.0`) |
 | Startup & AOT | `androidx.profileinstaller` (`1.4.1`) + expanded `app/src/main/baseline-prof.txt` |
 | Supported ABIs | `arm64-v8a`, `armeabi-v7a` |
 
