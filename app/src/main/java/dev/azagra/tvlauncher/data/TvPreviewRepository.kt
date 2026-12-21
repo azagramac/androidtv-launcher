@@ -26,9 +26,15 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 /**
  * Proveedor modular y aislado de contenido para la pantalla Inicio:
@@ -45,6 +51,8 @@ class TvPreviewRepository(context: Context) {
     private val ramLoadedAtElapsedMs = ConcurrentHashMap<String, Long>()
     private val refreshBackoffUntilElapsedMs = ConcurrentHashMap<String, Long>()
     private val tmdb = TmdbCatalogRepository(appContext)
+    private val resolvedJellyfinUsers = ConcurrentHashMap<String, String>()
+    @Volatile private var jellyfinUnreachableUntilMs = 0L
     @Volatile private var tvProviderDenied = false
 
     init {
@@ -159,20 +167,39 @@ class TvPreviewRepository(context: Context) {
         _invalidations.tryEmit(Unit)
     }
 
+    fun invalidateJellyfin() {
+        mainHandler.removeCallbacks(pendingInvalidationRunnable)
+        jellyfinUnreachableUntilMs = 0L
+        resolvedJellyfinUsers.clear()
+        cache.evictAll()
+        ramLoadedAtElapsedMs.clear()
+        refreshBackoffUntilElapsedMs.clear()
+        tvProviderTrackedPackages.removeAll { isJellyfinPackage(it) }
+        _invalidations.tryEmit(Unit)
+    }
+
     /**
      * Invocado al recuperar red (p. ej. cuando Wi-Fi/Ethernet termina de conectar tras un reinicio):
      * limpia los cooldowns de fallo en RAM y notifica a la UI para recargar el foco actual automáticamente.
      */
     fun onNetworkRestored() {
+        jellyfinUnreachableUntilMs = 0L
         refreshBackoffUntilElapsedMs.clear()
         tmdb.clearNegativeCooldowns()
         _invalidations.tryEmit(Unit)
     }
 
+    private fun hasJellyfinApiConfig(jellyfinUrl: String, jellyfinApiKey: String): Boolean =
+        normalizeJellyfinBaseUrl(jellyfinUrl).isNotBlank() && jellyfinApiKey.isNotBlank()
+
     private fun cacheKeyFor(
         packageName: String,
         tmdbApiKey: String,
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
     ): String = when {
+        isJellyfinPackage(packageName) && hasJellyfinApiConfig(jellyfinUrl, jellyfinApiKey) ->
+            "$packageName|jfapi:${normalizeJellyfinBaseUrl(jellyfinUrl).hashCode()}:${jellyfinApiKey.hashCode()}"
         tmdb.providerFor(packageName) != null -> "$packageName|tmdb:${tmdbApiKey.hashCode()}"
         else -> packageName
     }
@@ -185,8 +212,10 @@ class TvPreviewRepository(context: Context) {
     fun peekCached(
         packageName: String,
         tmdbApiKey: String = "",
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
     ): List<PreviewMediaItem>? {
-        val key = cacheKeyFor(packageName, tmdbApiKey)
+        val key = cacheKeyFor(packageName, tmdbApiKey, jellyfinUrl, jellyfinApiKey)
         cache.get(key)?.let { return it }
         if (tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null) {
             tmdb.peekMemory(packageName, tmdbApiKey)?.let { return it }
@@ -198,27 +227,39 @@ class TvPreviewRepository(context: Context) {
     fun isRamCacheExpired(
         packageName: String,
         tmdbApiKey: String = "",
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
     ): Boolean {
-        val isDynamic = (tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null)
+        val isJellyfinApi = isJellyfinPackage(packageName) && hasJellyfinApiConfig(jellyfinUrl, jellyfinApiKey)
+        val isDynamic = isJellyfinApi || (tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null)
         if (!isDynamic) return false
-        val key = cacheKeyFor(packageName, tmdbApiKey)
+        val key = cacheKeyFor(packageName, tmdbApiKey, jellyfinUrl, jellyfinApiKey)
         if (cache.get(key) == null) return false
         val now = SystemClock.elapsedRealtime()
         if (now < (refreshBackoffUntilElapsedMs[key] ?: 0L)) return false
-        return isCatalogAgeExpired(ramLoadedAtElapsedMs[key], now, RAM_CATALOG_TTL_MS)
+        val ttl = if (isJellyfinApi) JELLYFIN_RAM_TTL_MS else RAM_CATALOG_TTL_MS
+        return isCatalogAgeExpired(ramLoadedAtElapsedMs[key], now, ttl)
     }
 
     /**
-     * Refresca en segundo plano (`Dispatchers.IO`) un catálogo expirado (> 6 h) SIN escribir en NAND
+     * Refresca en segundo plano (`Dispatchers.IO`) un catálogo expirado SIN escribir en NAND
      * y SIN borrar los datos previos en RAM si la petición remota falla.
      */
     suspend fun refreshInBackground(
         packageName: String,
         tmdbApiKey: String = "",
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
     ): List<PreviewMediaItem>? = withContext(Dispatchers.IO) {
-        val cacheKey = cacheKeyFor(packageName, tmdbApiKey)
+        val cacheKey = cacheKeyFor(packageName, tmdbApiKey, jellyfinUrl, jellyfinApiKey)
         val fresh: List<PreviewMediaItem>? = runCatching {
             when {
+                isJellyfinPackage(packageName) && hasJellyfinApiConfig(jellyfinUrl, jellyfinApiKey) -> {
+                    val base = normalizeJellyfinBaseUrl(jellyfinUrl)
+                    withTimeoutOrNull(JELLYFIN_TOTAL_TIMEOUT_MS) {
+                        queryJellyfinApi(packageName, base, jellyfinApiKey.trim())
+                    }
+                }
                 tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null -> {
                     tmdb.refreshMemoryOnly(packageName, tmdbApiKey)
                 }
@@ -231,7 +272,7 @@ class TvPreviewRepository(context: Context) {
             cache.put(cacheKey, fresh)
             ramLoadedAtElapsedMs[cacheKey] = now
             refreshBackoffUntilElapsedMs.remove(cacheKey)
-            TvDiagLog.action("catalogRefresh6h", "pkg=$packageName count=${fresh.size}")
+            TvDiagLog.action("catalogRefresh", "pkg=$packageName count=${fresh.size}")
             fresh
         } else {
             refreshBackoffUntilElapsedMs[cacheKey] = now + REFRESH_RETRY_BACKOFF_MS
@@ -243,29 +284,55 @@ class TvPreviewRepository(context: Context) {
     suspend fun load(
         packageName: String,
         tmdbApiKey: String = "",
+        jellyfinUrl: String = "",
+        jellyfinApiKey: String = "",
     ): List<PreviewMediaItem> = withContext(Dispatchers.IO) {
-        val cacheKey = cacheKeyFor(packageName, tmdbApiKey)
+        val cacheKey = cacheKeyFor(packageName, tmdbApiKey, jellyfinUrl, jellyfinApiKey)
         cache.get(cacheKey)?.let { return@withContext it }
 
         var initialAgeMs = 0L
         var usedTvProvider = false
+        val isJellyfinApi = isJellyfinPackage(packageName) && hasJellyfinApiConfig(jellyfinUrl, jellyfinApiKey)
         val hasTmdbProvider = tmdbApiKey.isNotBlank() && tmdb.providerFor(packageName) != null
 
         val items = runCatching {
-            if (hasTmdbProvider) {
-                // Prioridad de TMDB sobre TvProvider para Prime Video, Disney+, Netflix, HBO/Max:
-                // garantiza backdrops 16:9 limpios y rotación automática cada 10 s.
-                val (tmdbItems, ageMs) = tmdb.loadWithAge(packageName, tmdbApiKey)
-                if (tmdbItems.isNotEmpty()) {
-                    initialAgeMs = ageMs
-                    tmdbItems
-                } else {
+            when {
+                isJellyfinApi -> {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now < jellyfinUnreachableUntilMs) {
+                        TvDiagLog.action("jellyfinCooldown", "NAS unreachable -> AmbientBrandOnly")
+                        emptyList()
+                    } else {
+                        val base = normalizeJellyfinBaseUrl(jellyfinUrl)
+                        val loaded = withTimeoutOrNull(JELLYFIN_TOTAL_TIMEOUT_MS) {
+                            queryJellyfinApi(packageName, base, jellyfinApiKey.trim())
+                        }
+                        if (loaded == null) {
+                            jellyfinUnreachableUntilMs = now + JELLYFIN_OFFLINE_COOLDOWN_MS
+                            TvDiagLog.action("jellyfinFallback", "NAS unreachable/timeout -> AmbientBrandOnly (cooldown 60s)")
+                            emptyList()
+                        } else {
+                            jellyfinUnreachableUntilMs = 0L
+                            loaded
+                        }
+                    }
+                }
+                hasTmdbProvider -> {
+                    // Prioridad de TMDB sobre TvProvider para Prime Video, Disney+, Netflix, HBO/Max:
+                    // garantiza backdrops 16:9 limpios y rotación automática cada 10 s.
+                    val (tmdbItems, ageMs) = tmdb.loadWithAge(packageName, tmdbApiKey)
+                    if (tmdbItems.isNotEmpty()) {
+                        initialAgeMs = ageMs
+                        tmdbItems
+                    } else {
+                        usedTvProvider = true
+                        queryTvProviderSafely(packageName)
+                    }
+                }
+                else -> {
                     usedTvProvider = true
                     queryTvProviderSafely(packageName)
                 }
-            } else {
-                usedTvProvider = true
-                queryTvProviderSafely(packageName)
             }
         }.getOrDefault(emptyList())
 
@@ -275,7 +342,7 @@ class TvPreviewRepository(context: Context) {
             tvProviderTrackedPackages.remove(packageName)
         }
 
-        TvDiagLog.action("previewLoad", "pkg=$packageName count=${items.size}")
+        TvDiagLog.action("previewLoad", "pkg=$packageName mode=${if (isJellyfinApi) "jfapi" else if (usedTvProvider) "tvp" else "tmdb"} count=${items.size}")
         // Cacheamos también emptyList() en RAM para apps sin feed (YouTube, TDT Spain, TV, Spotify, Play Store)
         // para que volver a pasar por ellas responda en 0 ms sin repetir consultas ni logs.
         val isDynamicFeed = isJellyfinPackage(packageName) || tmdb.providerFor(packageName) != null
@@ -471,9 +538,150 @@ class TvPreviewRepository(context: Context) {
     private fun progress(position: Int, duration: Int): Float? =
         if (duration > 0 && position > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
 
+    private suspend fun queryJellyfinApi(
+        pkg: String,
+        base: String,
+        apiKey: String,
+    ): List<PreviewMediaItem>? {
+        val userKey = "$base|${apiKey.hashCode()}"
+        val uid = resolvedJellyfinUsers[userKey]
+            ?: resolveFirstJellyfinUser(base, apiKey)?.also { resolvedJellyfinUsers[userKey] = it }
+            ?: return null
+
+        val url = "$base/Users/$uid/Items/Latest" +
+            "?Limit=$MAX_ITEMS" +
+            "&IncludeItemTypes=Movie,Series" +
+            "&Fields=PrimaryImageAspectRatio,Genres,ProductionYear" +
+            "&ImageTypeLimit=1" +
+            "&EnableImageTypes=Primary,Backdrop,Thumb"
+        val body = httpGetJsonCancellable(url, apiKey) ?: return null
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
+
+        val out = ArrayList<PreviewMediaItem>(minOf(arr.length(), MAX_ITEMS))
+        for (i in 0 until minOf(arr.length(), MAX_ITEMS)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("Id").takeIf { it.isNotBlank() } ?: continue
+            val title = o.optString("Name").takeIf { it.isNotBlank() } ?: continue
+            val type = when (o.optString("Type")) {
+                "Movie" -> appContext.getString(R.string.media_type_movie)
+                "Series" -> appContext.getString(R.string.media_type_series)
+                else -> ""
+            }
+            val genres = o.optJSONArray("Genres")?.let { g ->
+                (0 until g.length()).mapNotNull { idx -> g.optString(idx).takeIf { it.isNotBlank() } }
+            }.orEmpty()
+            val year = o.optInt("ProductionYear", 0).takeIf { it > 0 }?.toString()
+            val subtitle = listOfNotNull(
+                type.takeIf { it.isNotBlank() },
+                genres.firstOrNull(),
+                year,
+            ).joinToString(" • ")
+
+            val hasBackdrop = (o.optJSONArray("BackdropImageTags")?.length() ?: 0) > 0
+            val cardImageUrl = if (hasBackdrop) {
+                "$base/Items/$id/Images/Backdrop?maxWidth=480&quality=80&api_key=$apiKey"
+            } else {
+                "$base/Items/$id/Images/Primary?maxWidth=480&quality=80&api_key=$apiKey"
+            }
+            val posterUrl = "$base/Items/$id/Images/Primary?maxWidth=240&quality=75&api_key=$apiKey"
+
+            val userData = o.optJSONObject("UserData")
+            val playedPct = userData?.optDouble("PlayedPercentage", Double.NaN)
+            val progress = if (playedPct != null && !playedPct.isNaN() && playedPct > 0.0) {
+                (playedPct / 100.0).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+
+            out += PreviewMediaItem(
+                id = "jfapi-$id",
+                packageName = pkg,
+                title = title,
+                subtitle = subtitle,
+                // Usado por la tarjeta 16:9 del carrusel; Jellyfin mantiene el collage vertical en fondo.
+                backdropUrl = cardImageUrl,
+                posterUrl = posterUrl,
+                deepLinkUri = Uri.Builder()
+                    .scheme(JELLYFIN_ITEM_SCHEME)
+                    .appendPath(id)
+                    .build(),
+                playbackProgress = progress,
+            )
+        }
+        return out
+    }
+
+    private suspend fun resolveFirstJellyfinUser(base: String, apiKey: String): String? {
+        val body = httpGetJsonCancellable("$base/Users", apiKey)
+            ?: httpGetJsonCancellable("$base/Users/Public", apiKey)
+            ?: return null
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
+        return (0 until arr.length()).firstNotNullOfOrNull { idx ->
+            arr.optJSONObject(idx)?.optString("Id")?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private suspend fun httpGetJsonCancellable(urlStr: String, apiKey: String): String? =
+        suspendCancellableCoroutine { cont ->
+            val conn = runCatching {
+                (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = JELLYFIN_CONNECT_MS
+                    readTimeout = JELLYFIN_READ_MS
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Authorization", "MediaBrowser Token=\"$apiKey\"")
+                }
+            }.getOrNull()
+
+            if (conn == null) {
+                if (cont.isActive) cont.resume(null)
+                return@suspendCancellableCoroutine
+            }
+
+            cont.invokeOnCancellation { runCatching { conn.disconnect() } }
+
+            val body = runCatching {
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        TvDiagLog.action("jellyfinApiHttp", "code=${conn.responseCode}")
+                        null
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.onFailure { err ->
+                if (cont.isActive) {
+                    TvDiagLog.action("jellyfinApiError", "err=${err.javaClass.simpleName}:${err.message}")
+                }
+            }.getOrNull()
+
+            if (cont.isActive) cont.resume(body)
+        }
+
     fun launch(item: PreviewMediaItem) {
         val uri = item.deepLinkUri ?: return
         runCatching {
+            if (uri.scheme == JELLYFIN_ITEM_SCHEME) {
+                val itemId = uri.lastPathSegment.orEmpty()
+                val pm = appContext.packageManager
+                val direct = Intent()
+                    .setClassName(item.packageName, "org.jellyfin.androidtv.ui.startup.StartupActivity")
+                    .putExtra("ItemId", itemId)
+                    .putExtra("ItemIsUserView", false)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val target = if (direct.resolveActivity(pm) != null) {
+                    direct
+                } else {
+                    pm.getLeanbackLaunchIntentForPackage(item.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ?: pm.getLaunchIntentForPackage(item.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ?: return
+                }
+                TvDiagLog.action("launchJellyfinItem", "pkg=${item.packageName} itemId=$itemId")
+                appContext.startActivity(target)
+                return
+            }
             if (uri.scheme == TmdbCatalogRepository.TMDB_SEARCH_SCHEME) {
                 val query = uri.getQueryParameter("q").orEmpty().ifBlank { item.title }
                 val pm = appContext.packageManager
@@ -533,11 +741,66 @@ class TvPreviewRepository(context: Context) {
         )
 
         const val RAM_CATALOG_TTL_MS = 6 * 60 * 60 * 1000L // 6 horas de TTL por packageName en RAM
+        private const val JELLYFIN_RAM_TTL_MS = 10 * 60 * 1000L // 10 min en RAM para API directa local
         private const val REFRESH_RETRY_BACKOFF_MS = 15 * 60 * 1000L // 15 min si falla un refresco periódico
+        private const val JELLYFIN_OFFLINE_COOLDOWN_MS = 60 * 1000L // 60 s si el servidor no responde
+        private const val JELLYFIN_CONNECT_MS = 2_000
+        private const val JELLYFIN_READ_MS = 2_500
+        private const val JELLYFIN_TOTAL_TIMEOUT_MS = 3_000L
+        private const val JELLYFIN_DEFAULT_PORT = 8096
+        private const val JELLYFIN_ITEM_SCHEME = "jfitem"
         private const val OBSERVER_DEBOUNCE_MS = 750L
         private const val MAX_ITEMS = 12
         private const val JELLYFIN_PKG = "org.jellyfin.androidtv"
         private const val JELLYFIN_DEBUG_PKG = "org.jellyfin.androidtv.debug"
+
+        /**
+         * Normaliza la dirección introducida por el usuario para Jellyfin:
+         *  - Acepta `http://` o `https://`; si falta protocolo, usa `http://`.
+         *  - Si no indica puerto explícito después del host/IP, añade `:8096`.
+         *  - Si indica puerto explícito, respeta ese puerto.
+         *  - Limpia barras finales y rutas accidentales `/web...`.
+         */
+        internal fun normalizeJellyfinBaseUrl(raw: String): String {
+            var s = raw.trim()
+            if (s.isEmpty()) return ""
+            val hasExplicitScheme = s.startsWith("http://", ignoreCase = true) ||
+                s.startsWith("https://", ignoreCase = true)
+            val scheme = when {
+                s.startsWith("https://", ignoreCase = true) -> "https"
+                else -> "http"
+            }
+            if (hasExplicitScheme) {
+                s = s.substringAfter("://")
+            }
+            // Recorta cualquier ruta /web... o parámetros accidentales.
+            val slashIdx = s.indexOf('/')
+            val authority = (if (slashIdx >= 0) s.substring(0, slashIdx) else s)
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim()
+            if (authority.isEmpty()) return ""
+
+            val normalizedAuthority = if (authority.startsWith("[")) {
+                // IPv6 literal: [::1] o [::1]:8443
+                val closeBracket = authority.indexOf(']')
+                if (closeBracket < 0) return ""
+                val afterBracket = authority.substring(closeBracket + 1)
+                if (afterBracket.startsWith(":")) authority else "$authority:$JELLYFIN_DEFAULT_PORT"
+            } else if (authority.contains(':')) {
+                val host = authority.substringBeforeLast(':')
+                val port = authority.substringAfterLast(':')
+                if (host.isBlank()) return ""
+                if (port.isNotBlank() && port.all { it.isDigit() }) {
+                    "$host:$port"
+                } else {
+                    "$host:$JELLYFIN_DEFAULT_PORT"
+                }
+            } else {
+                "$authority:$JELLYFIN_DEFAULT_PORT"
+            }
+            return "$scheme://$normalizedAuthority"
+        }
         private val JELLYFIN_SERIES_TYPES = setOf(
             TvContractCompat.PreviewPrograms.TYPE_TV_SERIES,
             TvContractCompat.PreviewPrograms.TYPE_TV_SEASON,

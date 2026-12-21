@@ -18,7 +18,7 @@ Complete reference for installing **Android TV Launcher** via ADB, setting it as
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.1-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
 ```
 
 *(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*

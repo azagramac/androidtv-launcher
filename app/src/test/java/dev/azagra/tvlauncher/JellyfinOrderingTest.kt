@@ -191,4 +191,16 @@ class JellyfinOrderingTest {
         assertFalse(TvPreviewRepository.samePreviewList(a, changedOrder))
         assertFalse(TvPreviewRepository.samePreviewList(a, changedProgress))
     }
+
+    @Test
+    fun normalizesJellyfinUrlsWithProtocolAndDefaultPort() {
+        assertEquals("http://jellyfin.local:8096", TvPreviewRepository.normalizeJellyfinBaseUrl("jellyfin.local"))
+        assertEquals("http://jellyfin.local:8096", TvPreviewRepository.normalizeJellyfinBaseUrl("http://jellyfin.local"))
+        assertEquals("https://jellyfin.local:8096", TvPreviewRepository.normalizeJellyfinBaseUrl("https://jellyfin.local/"))
+        assertEquals("http://10.20.1.10:8096", TvPreviewRepository.normalizeJellyfinBaseUrl("10.20.1.10:8096"))
+        assertEquals("https://nas.example:8920", TvPreviewRepository.normalizeJellyfinBaseUrl("https://nas.example:8920/web/#/home"))
+        assertEquals("http://[::1]:8096", TvPreviewRepository.normalizeJellyfinBaseUrl("[::1]"))
+        assertEquals("https://[::1]:8443", TvPreviewRepository.normalizeJellyfinBaseUrl("https://[::1]:8443/"))
+        assertEquals("", TvPreviewRepository.normalizeJellyfinBaseUrl("   "))
+    }
 }
