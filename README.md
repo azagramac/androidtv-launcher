@@ -70,17 +70,12 @@
 
 ---
 
-## 🆕 What's New in `v1.1.2`
+## 🆕 What's New in `v1.1.3`
 
-- **Dual-Mode Jellyfin (Direct API priority + Native `TvProvider` fallback):**
-  - When **Server URL + API Key** are set under **Settings → Content providers → Jellyfin server**, the launcher queries `/Users/{id}/Items/Latest` directly over HTTP/HTTPS (auto-defaults to port **`8096`** when omitted, respects any custom port, no example IP in the dialog).
-  - Direct pre-resized HTTP posters (`maxWidth=480`/`240`) eliminate the `10–15 s` cold-start stall and `277–360 %` CPU spikes caused by `org.jellyfin.androidtv 0.20.2`'s `ImageProvider` (`AsyncTask` + `Bitmap.compress()`).
-  - Offline-safe: strict timeouts (`2 s` connect / `2.5 s` read / `3 s` total), immediate socket cancellation, and a `60 s` RAM cooldown fallback to `AmbientBrandOnly` if the server is unreachable (never blocks the UI or spikes CPU).
-  - When left unconfigured, it seamlessly falls back to native Android TV `TvProvider` (with silent `ContentObserver` diff on launcher resume).
-- **Cleartext LAN support (`network_security_config.xml`):** Allows local `http://` Jellyfin servers alongside `https://`.
-- **Backup & Restore:** Includes `jellyfinUrl` and `jellyfinApiKey` in `tv_launcher_backup.json`.
-- **Jellyfin & Coil fixes from `v1.1.1` retained:** `_ID` ascending order for `TvProvider` fallback, isolated Coil `sw|...` poster cache keys, bounded collage fetching (`6` unique posters, `2` at a time), and `samePreviewList` without volatile `_ID`.
-- **Earlier `v1.1.x` highlights retained:** Material 3 Expressive OTA updater (`LinearWavyProgressIndicator`, `.version` 48 h state, cancel recovery), static zero-CPU wallpapers with `10 s` TMDB-only rotation, official adaptive icon, lightweight `Box` cards, off-UI SDF halo baking, and `DPAD_DOWN` focus fix in provider dialogs.
+- **Cleaner Icon-Only Home Dock:** Removed redundant app name labels beneath dock cards on **Home** (`showLabel = false` in `AppDock`) while keeping labels in **Apps**, eliminating a `Text` layout/draw pass per card.
+- **Upgraded Toolchain & AndroidX Stack:** Updated **AGP `9.5.3`**, **Kotlin `2.5.0`**, **Compose BOM `2026.12.00`**, **DataStore `1.3.0`**, **Core KTX `1.20.0`**, **Activity Compose `1.13.1`**, **Lifecycle `2.11.1`**, **Coroutines `1.11.0`**, **Palette `1.1.0`**, **KSP `2.3.16`**, and **org.json `20261213`**.
+- **Structured Concurrency Cleanup:** Removed redundant `SupervisorJob()` arguments in `viewModelScope.launch(...)` flagged by Kotlin `2.5.0` / Coroutines `1.11.0`.
+- **Previous `v1.1.2` / `v1.1.1` features retained:** Dual-mode Jellyfin (direct HTTP/HTTPS API with `8096` default port + native `TvProvider` fallback), Material 3 Expressive OTA updater, static zero-CPU wallpapers with `10 s` TMDB-only rotation, official adaptive icon, and lightweight `Box` cards.
 
 ---
 
@@ -92,13 +87,15 @@ Measured under real ART **`speed-profile`** across Home (dock + carousel) and Ap
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
 | **Jellyfin cold poster load** | — | ~15 s (`ImageProvider`) | ~10–15 s (`ImageProvider`) | **~0.5–1.5 s** *(direct API)* ✅ | Instant |
-| **Frames rendered (10 s burst)** | 509 | 595 | 559 | **479** | Smooth 60 Hz |
+| **Frames redrawn (burst)** | 509 | 595 | 559 | **479** *(fewer redraws)* | Lower = less work |
 | **Janky frames** | 2.63% | 6.61% | 3.76% | **3.34%** *(R3)* ✅ | < 5.0% |
 | **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | 0 / 0 | **0 / 0** ✅ | 0 / 0 |
 | **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | 20 / 28 / 32 / 69 ms | **19 / 29 / 34 / 57 ms** *(R3)* ✅ | — |
 | **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | 11 / 13 / 13 / 14 ms | **9 / 12 / 13 / 13 ms** ✅ | ≤ 16.67 ms |
 | **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 MB | **23.86 MB** | Low VRAM |
 | **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
+
+*(Note: `Frames redrawn (burst)` is **not FPS** — Android only draws frames when content changes. Fewer redrawn frames alongside `0` Missed Vsync and `GPU P99 = 13 ms` means less wasted work and smoother 60 FPS pacing.)*
 
 ### Reproduce the benchmark
 ```bash
@@ -136,7 +133,7 @@ python3 tools/bench.py --compare bench-base.json bench-v1.1.2.json
 ### Option 2: Install via ADB (Power Users / Stock Launcher Override)
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.2-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.3-release.apk
 adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
 adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
@@ -158,5 +155,5 @@ adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ## 🔒 Privacy & Status
 
 - **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (optional TMDB API key and one-per-boot GitHub Releases OTA check).
-- **Current Target Release:** `v1.1.2` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
+- **Current Target Release:** `v1.1.3` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
 - **Maintainer:** [@azagramac](https://github.com/azagramac)
