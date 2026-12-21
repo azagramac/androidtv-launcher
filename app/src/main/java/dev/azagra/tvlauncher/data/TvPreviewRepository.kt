@@ -112,7 +112,8 @@ class TvPreviewRepository(context: Context) {
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (observer != null) return
-            // Mantiene intacta la caché en RAM al volver de otras apps (0 IPCs y 0 parpadeos).
+            // Mantiene intacta la caché en RAM al volver de otras apps (0 ms y 0 parpadeos)
+            // y programa un diff silencioso en IO por si Jellyfin cambió TvProvider en segundo plano.
             val o = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
                     scheduleDebouncedInvalidation()
@@ -124,6 +125,7 @@ class TvPreviewRepository(context: Context) {
                 resolver.registerContentObserver(TvContractCompat.Channels.CONTENT_URI, true, o)
             }
             observer = o
+            scheduleDebouncedInvalidation()
         } else {
             mainHandler.removeCallbacks(pendingInvalidationRunnable)
             observerDiffJob?.cancel()
