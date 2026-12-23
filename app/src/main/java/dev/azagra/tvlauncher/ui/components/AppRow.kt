@@ -276,6 +276,7 @@ fun AppDockCard(
     onMenu: (TvAppInfo) -> Unit,
     modifier: Modifier = Modifier,
     isMoving: Boolean = false,
+    showLabel: Boolean = true,
     onAccentColor: Color = TvColors.OnAccent,
     activeLabelColor: Color = Color.White,
     inactiveLabelColor: Color = Color.White.copy(alpha = 0.65f),
@@ -467,17 +468,19 @@ fun AppDockCard(
                 }
             }
         }
-        Text(
-            text = app.label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (active) activeLabelColor else inactiveLabelColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        if (showLabel) {
+            Text(
+                text = app.label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (active) activeLabelColor else inactiveLabelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
     }
 }
 
@@ -647,6 +650,7 @@ fun AppDock(
                     onMenu = { if (!isMoving) onMenu(it) },
                     modifier = baseMod,
                     isMoving = isMoving,
+                    showLabel = false,
                     onAccentColor = onAccentColor,
                 )
             }

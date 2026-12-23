@@ -29,7 +29,6 @@ import dev.azagra.tvlauncher.ui.components.OtaDialogUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -171,7 +170,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         // competir con el Cold Start; si Jellyfin no tiene NAS, Prime Video, Disney+ y Netflix
         // cargan igualmente en paralelo sin esperar ni bloquearse.
         // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
-        viewModelScope.launch(SupervisorJob()) {
+        viewModelScope.launch {
             firstFrameReady.first { it }
             combine(
                 settingsStore.settings,
@@ -229,7 +228,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
         // Limpieza de APKs residuales y comprobación OTA (1 vez por reinicio a los 5 min de encendido,
         // siempre tras el primer frame + ventana de calma post-arranque para 0 interferencia en Cold Start y benchmarks).
-        viewModelScope.launch(SupervisorJob()) {
+        viewModelScope.launch {
             firstFrameReady.first { it }
             val delayMs = (OtaUpdateRepository.BOOT_DELAY_MS - SystemClock.elapsedRealtime())
                 .coerceAtLeast(OTA_POST_LAUNCH_QUIET_MS)
@@ -249,7 +248,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         // Ticker ligero de 6 horas activo ÚNICAMENTE en primer plano (0 despertares en reposo, 0 escrituras NAND).
-        viewModelScope.launch(SupervisorJob()) {
+        viewModelScope.launch {
             isForeground.flatMapLatest { fg ->
                 flow {
                     if (!fg) return@flow

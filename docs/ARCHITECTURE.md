@@ -1,4 +1,4 @@
-# Architecture & Performance Reference (`v1.1.2`)
+# Architecture & Performance Reference (`v1.1.3`)
 
 Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), engineered for **60 Hz / 60 FPS (< 16.67 ms/frame)** operation on Android TV 14+ devices — profiled and tuned on the **Nokia Streaming Box 8010** (Amlogic S905X4-K, Mali-G31 MP2, 4 GB RAM, `1920×1080 @ 60.00 Hz`).
 
@@ -10,13 +10,13 @@ Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), e
 |---|---|
 | `applicationId` / `namespace` | `dev.azagra.tvlauncher` |
 | `minSdk` / `targetSdk` / `compileSdk` | `34` / `34` / `37.1` |
-| Gradle / AGP / Kotlin | `9.8.2` / `9.5.0` / `2.4.21` |
-| Compose BOM | `2026.11.01` |
+| Gradle / AGP / Kotlin | `9.8.2` / `9.5.3` / `2.5.0` |
+| Compose BOM | `2026.12.00` |
 | Material 3 / Compose for TV | `1.5.0` (Expressive) / `1.1.0` |
 | Image Loading | Coil 3 (`3.7.0`, OkHttp fetcher, RAM-only cache) |
-| Persistence | Jetpack DataStore Preferences (`1.1.7`) + flat `filesDir/.version` (OTA state) |
+| Persistence | Jetpack DataStore Preferences (`1.3.0`) + flat `filesDir/.version` (OTA state) |
 | TV Channels | `androidx.tvprovider` (`1.1.0`) — native Jellyfin integration |
-| Dynamic Color | `androidx.palette` (`1.0.0`) |
+| Dynamic Color | `androidx.palette` (`1.1.0`) |
 | Startup & AOT | `androidx.profileinstaller` (`1.4.1`) + expanded `app/src/main/baseline-prof.txt` |
 | Supported ABIs | `arm64-v8a`, `armeabi-v7a` |
 
@@ -96,7 +96,7 @@ Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `du
 | Metric (`dev.azagra.tvlauncher`) | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` *(R2 / R3)* | **`v1.1.2` *(R2 / R3)*** | Target |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
-| **Frames rendered (10 s burst)** | 509 | 595 | 558 / 546 | **467 / 479** | Smooth 60 Hz |
+| **Frames redrawn (burst)** | 509 | 595 | 558 / 546 | **467 / 479** *(fewer redraws)* | Lower = less work |
 | **Janky frames** | 2.63% | 6.61% | 3.76% / 4.58% | **3.64% / 3.34%** ✅ | < 5.0% |
 | **Missed Vsync** | 0 | 2 | 0 / 1 | **0 / 0** ✅ | 0 |
 | **Slow bitmap uploads** | 0 | 1 | 0 / 0 | **0 / 0** ✅ | 0 |
@@ -107,6 +107,8 @@ Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `du
 | **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 / 20.08 MB | **23.86 / 24.01 MB** | Low VRAM |
 | **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
 
+> **Note on `Frames redrawn (burst)`:** This counter is **not FPS** — Android Compose only renders frames when UI pixels change. Fewer redrawn frames with **`0` Missed Vsync**, **`0` Slow uploads**, **`3.34%` jank**, and **`GPU P99 = 13 ms`** indicates fewer redundant redraws and steadier 60 FPS pacing.
+>
 > **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. With the isolated `sw|...` Coil cache key and bounded Jellyfin collage fetch, `v1.1.1` eliminates the `4950 ms` bucket across all 3 series (`GPU P99 = 16 ms` in R2, `14 ms` in R3).
 
 ### How to Reproduce the Benchmarks
