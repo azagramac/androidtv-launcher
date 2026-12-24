@@ -203,4 +203,53 @@ class OtaUpdateTest {
         assertTrue(OtaVersionFileState.hasSignificantChange(state, state.copy(remoteVersion = "v1.1.0-develop.6")))
         assertTrue(OtaVersionFileState.hasSignificantChange(state, state.copy(dismissed = false)))
     }
+
+    @Test
+    fun unifiedDevelopTagWithoutBuildNumberWorksSafelyWithOta() {
+        val v113 = OtaVersion.parse("v1.1.3")!!
+        val v114Dev = OtaVersion.parse("v1.1.4-develop")!!
+        val v114Stable = OtaVersion.parse("v1.1.4")!!
+        val v115Dev = OtaVersion.parse("v1.1.5-develop")!!
+
+        assertEquals(1_010_399, v113.versionCode)
+        assertEquals(1_010_401, v114Dev.versionCode)
+        assertEquals(1_010_499, v114Stable.versionCode)
+        assertEquals(1_010_501, v115Dev.versionCode)
+
+        assertTrue(v114Dev.isPreRelease)
+        assertTrue(v113 < v114Dev)
+        assertTrue(v114Dev < v114Stable)
+        assertTrue(v114Stable < v115Dev)
+
+        // Usuario en v1.1.4-develop recibe actualización a v1.1.4 estable sin downgrade.
+        val upgradeToStable = OtaReleaseSelector.select(
+            installed = v114Dev,
+            installedVersionCode = v114Dev.versionCode,
+            releases = listOf(release("v1.1.4-develop", isPrerelease = true), release("v1.1.4", isPrerelease = false)),
+        )
+        assertNotNull(upgradeToStable)
+        assertEquals("v1.1.4", upgradeToStable!!.primaryUpdate.tagName)
+
+        // Usuario en v1.1.4-develop recibe v1.1.5-develop y mantiene opción de saltar a v1.1.4 estable.
+        val upgradeToNextDev = OtaReleaseSelector.select(
+            installed = v114Dev,
+            installedVersionCode = v114Dev.versionCode,
+            releases = listOf(
+                release("v1.1.5-develop", isPrerelease = true),
+                release("v1.1.4", isPrerelease = false),
+            ),
+        )
+        assertNotNull(upgradeToNextDev)
+        assertEquals("v1.1.5-develop", upgradeToNextDev!!.primaryUpdate.tagName)
+        assertEquals("v1.1.4", upgradeToNextDev.stableSwitchOption!!.tagName)
+
+        // Usuario en estable v1.1.3 ignora v1.1.4-develop.
+        assertNull(
+            OtaReleaseSelector.select(
+                installed = v113,
+                installedVersionCode = v113.versionCode,
+                releases = listOf(release("v1.1.4-develop", isPrerelease = true), release("v1.1.3", isPrerelease = false)),
+            ),
+        )
+    }
 }
