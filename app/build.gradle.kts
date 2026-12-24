@@ -84,6 +84,8 @@ android {
 
     lint {
         abortOnError = false
+        // Launcher exclusivo de Android TV 14 ARM (sin x86_64/ChromeOS; targetSdk=34 intencional).
+        disable += setOf("ChromeOsAbiSupport", "OldTargetApi")
     }
 
     dependenciesInfo {
