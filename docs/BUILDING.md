@@ -8,7 +8,7 @@
 ## Gradle Commands
 
 ```bash
-# Run JVM unit tests (includes OtaUpdateTest & JellyfinOrderingTest)
+# Run JVM unit tests (includes OtaUpdateTest, JellyfinOrderingTest & WallpaperProfileTest)
 ./gradlew :app:testDebugUnitTest
 
 # Run Android Lint (release)

@@ -1,4 +1,4 @@
-# Architecture & Performance Reference (`v1.1.3`)
+# Architecture & Performance Reference (`v1.1.4`)
 
 Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), engineered for **60 Hz / 60 FPS (< 16.67 ms/frame)** operation on Android TV 14+ devices — profiled and tuned on the **Nokia Streaming Box 8010** (Amlogic S905X4-K, Mali-G31 MP2, 4 GB RAM, `1920×1080 @ 60.00 Hz`).
 
@@ -31,7 +31,7 @@ TvLauncherApp (Manual DI + Coil 3 RAM-Only SingletonImageLoader)
  └─ TvLauncherContainer
      ├─ TvAppRepository          PackageManager (IO, load-once + ACTION_PACKAGE_* receiver) + LruCache (icon/banner/accent pair)
      ├─ TvPreviewRepository      TMDB-first for streaming apps -> native TvProvider (Jellyfin movies > series/episodes, silent diff) -> RAM LruCache
-     │   └─ TmdbCatalogRepository  Parallel /discover/tv + /discover/movie (watch_region=ES, es-ES, clean 16:9 w780 backdrops)
+     │   └─ TmdbCatalogRepository  Parallel /discover/tv + /discover/movie (watch_region=ES, es-ES; w780 cards, w1280/original wallpapers)
      ├─ NetworkStatusRepository  Default NetworkCallback (Ethernet / Wi-Fi RSSI) + TRANSPORT_VPN callback (WireGuard)
      ├─ SystemClockRepository    BroadcastReceiver (TIME_TICK / TIME_CHANGED / TIMEZONE_CHANGED) + SolarSchedule (Auto Dark/Light)
      ├─ TvSettingsStore          DataStore Preferences (no-op guarded writes)
@@ -47,7 +47,7 @@ TvLauncherViewModel
           │
           ▼
 TvLauncherRoot (3-Layer Compose TV UI)
- ├─ Layer 1: AmbientWallpaperLayer  (Static pre-baked 640×360 RGB_565 -> HARDWARE blit; 10 s rotation TMDB-only)
+ ├─ Layer 1: AmbientWallpaperLayer  (Adaptive 1280×720 / 1920×1080 ARGB_8888 -> HARDWARE, 24 MiB LRU, double-buffered 1200 ms TMDB crossfade)
  ├─ Layer 2: TopBar + ContextualContentRow (Fixed-height 16:9 carousel, positional LazyRow slot reuse, lightweight Box cards)
  ├─ Layer 3: AppDock / AppGrid      (Lightweight Box + combinedClickable, lazy off-UI 96×64 HARDWARE SDF glow)
  └─ Overlay: OtaDialogHost          (Material 3 Expressive modal, LinearWavyProgressIndicator)
@@ -55,7 +55,7 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 ---
 
-## Key `v1.1.2` Engineering Changes
+## Key `v1.1.4` / `v1.1.2` Engineering Changes
 
 ### 1. Dual-Mode Jellyfin Integration (`TvPreviewRepository.kt`)
 - **Direct API (recommended when configured):** When `jellyfinUrl` and `jellyfinApiKey` are set in **Settings → Content providers → Jellyfin server**, `TvPreviewRepository` queries `/Users/{id}/Items/Latest` directly over HTTP/HTTPS (`normalizeJellyfinBaseUrl` defaults to `http://` and port **`8096`** when omitted, preserving any explicit port).
@@ -69,12 +69,12 @@ TvLauncherRoot (3-Layer Compose TV UI)
 - **Zero flicker on app return:** Removed `cache.evictAll()` from `setUiVisible(true)`. `ContentObserver` uses a `750 ms` debounce and runs a silent diff on `Dispatchers.IO` (`samePreviewList`, comparing semantic fields without volatile `_ID`), emitting invalidations only when data actually changes.
 - **Clean backdrops only:** `TvProvider` thumbnails/posters are never used as `backdropUrl` (preventing stretched promotional text badges). For streaming apps with a configured TMDB key, **TMDB takes priority over `TvProvider`**.
 
-### 2. Static Idle Wallpapers & Exclusive 10 s TMDB Rotation (`AmbientWallpaperLayer.kt`)
-- Removed the continuous `withFrameNanos` Ken Burns loop so the screen stays **100% static at rest** (`0.0 %` CPU in `top -H`).
-- Wallpaper baking runs on `Dispatchers.Default` at **`640×360` `RGB_565` → `HARDWARE`** (`-55%` texture bandwidth on Mali-G31 vs `960×540`), cached in `LruCache(12)`.
-- Intermediate software poster/backdrop loads use an isolated **`memoryCacheKey("sw|$w|$h|$url")`** so they never overwrite `396×224` `HARDWARE` card thumbnails in Coil's `MemoryCache`. Jellyfin's diagonal collage fetches **`6` unique posters in batches of `2`** to avoid saturating `ImageProvider`.
-- Manual D-Pad switches render in a **single opaque pass** (no double-blit alpha overhead).
-- Only TMDB catalogs (`isTmdbCatalog == true` with `≥ 2` clean `backdropUrl`s) rotate automatically every **`10 s`** with a **`500 ms` `FastOutSlowInEasing` crossfade**, resetting on any `InputActivity.lastKeyUptimeMs` update and stopping immediately when hidden or outside Home.
+### 2. Adaptive HD/4K Ambient Wallpapers & Double-Buffered `1200 ms` Crossfade (`AmbientWallpaperLayer.kt` & `TmdbCatalogRepository.kt` — `v1.1.4`)
+- **Surface-aware resolution (`resolveWallpaperProfile`):** Reads real Compose container pixels (`LocalWindowInfo.current.containerSize`, never physical panel resolution) to pick **`1280×720`** (`TMDB w1280`) for HD/FHD/QHD and **`1920×1080`** (`TMDB original`) for real 4K (`2160p+`) surfaces, preserving exact window aspect ratio. Carousel cards stay completely untouched (`396×224`, `RGB_565`, `HARDWARE`).
+- **`ARGB_8888` baking + `HARDWARE` texture:** Eliminates dark-scrim color banding introduced by `RGB_565`, marks the baked bitmap opaque (`setHasAlpha(false)`), and copies it to `Bitmap.Config.HARDWARE` (A/B tested on Mali-G31 MP2: keeping software `ARGB_8888` doubled GPU memory to `65.30 MB` with zero GPU-time improvement, while `RGB_565 HARDWARE` promoted internally to `RGBA_8888` with identical VRAM).
+- **Byte-budgeted RAM-only cache (`24 MiB`):** `bakedWallpaperCache` tracks exact pixel bytes (`width * height * 4`), never uses disk cache (`0` extra NAND writes), and sets `CachePolicy.DISABLED` on intermediate software Coil requests (`loadSoftwareBitmap`) so raw decoded backdrops are never duplicated in Coil's `MemoryCache`.
+- **Double buffer (`baseBitmap` / `nextBitmap`) & `1200 ms` crossfade:** Only TMDB catalogs (`isTmdbCatalog == true` with `≥ 2` backdrops) rotate automatically every **`10 s`**, preloading the next wallpaper on `Dispatchers.IO` after `3 s` of D-Pad idle and crossfading alpha-only for **`1200 ms`** (`FastOutSlowInEasing`, `60 FPS`, `0` missed Vsync, `2.70%` jank).
+- **Zero-overhead manual D-Pad navigation:** Cache hits update a plain draw holder synchronously in the same frame (zero extra recompositions, zero coroutine allocations, no crossfade or queued transitions). Rotation cancels immediately on `isForeground == false` (`0` frames rendered in background) or any D-Pad input.
 
 ### 3. Lightweight Cards & Lazy Off-UI Halo Baking (`ContextualContentRow.kt` & `AppRow.kt`)
 - **`ContextualContentRow.kt`:** Switched `LazyRow` from package-prefixed keys to **positional keys** (`{ index, _ -> index }`) so switching apps reuses the 5 mounted slots in-place instead of destroying and recreating 5 `RenderNode` trees (~28–35 ms `draw` → **`0.4–4.9 ms`**). Replaced `androidx.tv.material3.Surface` with a lightweight `Box` + `drawWithCache`. Thumbnails decode at exact 1:1 1080p density (`396×224`).
@@ -93,23 +93,24 @@ TvLauncherRoot (3-Layer Compose TV UI)
 
 Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`) under real ART **`speed-profile`**:
 
-| Metric (`dev.azagra.tvlauncher`) | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` *(R2 / R3)* | **`v1.1.2` *(R2 / R3)*** | Target |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
-| **Frames redrawn (burst)** | 509 | 595 | 558 / 546 | **467 / 479** *(fewer redraws)* | Lower = less work |
-| **Janky frames** | 2.63% | 6.61% | 3.76% / 4.58% | **3.64% / 3.34%** ✅ | < 5.0% |
-| **Missed Vsync** | 0 | 2 | 0 / 1 | **0 / 0** ✅ | 0 |
-| **Slow bitmap uploads** | 0 | 1 | 0 / 0 | **0 / 0** ✅ | 0 |
-| **`slow_ui_thread`** | — | 28 | 12 / 18 | **11 / 11** ✅ | — |
-| **`slow_issue_draw`** | — | 30 | 15 / 21 | **10 / 8** ✅ | — |
-| **Total P50 / P90 / P95 / P99** | 20/23/26/53 | 23/36/53/109 | 20/29/34/73 / 20/28/32/69 | **20/28/31/61 / 19/29/34/57 ms** ✅ | — |
-| **GPU P50 / P90 / P95 / P99** | 10/13/14/15 | 11/14/15/4950 | 10/13/13/16 / 11/13/13/14 | **10/12/13/13 / 9/12/13/13 ms** ✅ | ≤ 16.67 ms |
-| **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 / 20.08 MB | **23.86 / 24.01 MB** | Low VRAM |
-| **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
+| Metric (`dev.azagra.tvlauncher`) | `v1.0.1` B2 | `v1.1.1` | `v1.1.2` | `v1.1.3` | **`v1.1.4`** *(TMDB `w1280`)* | Target |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 294 ms | 375 ms | 334 ms | **348 ms** | Fast boot |
+| **Frames redrawn (burst)** | 509 | 558 | 479 | 483 | **503** | Smooth 60 Hz |
+| **Janky frames** | 2.63% | 3.76% | 3.34% | 2.78% | **4.15%** *(S1/S2/S3: 4.15 / 3.97 / 4.37%)* | < 5.0% |
+| **Missed Vsync** | 0 | 0 | 0 | 0 | **0** ✅ | 0 |
+| **Slow bitmap uploads** | 0 | 0 | 0 | 0 | **0** ✅ | 0 |
+| **`slow_ui_thread`** | — | 12 | 11 | 7 | **14** *(17 / 12 / 14)* | — |
+| **`slow_issue_draw`** | — | 15 | 8 | 8 | **15** *(17 / 11 / 15)* | — |
+| **Total P50 / P90 / P95 / P99** | 20/23/26/53 | 20/29/34/73 | 19/29/34/57 | 20/28/32/48 | **20 / 29 / 34 / 61 ms** ✅ | — |
+| **GPU P50 / P90 / P95 / P99** | 10/13/14/15 | 10/13/13/16 | 9/12/13/13 | 10/13/13/14 | **10 / 13 / 13 / 14 ms** ✅ *(all 3 series)* | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 20.08 MB | 23.86 MB | 23.53 MB | **31.66 MB** *(24.63–35.19 MB)* | Stable VRAM |
+| **Idle CPU / Extra NAND writes** | 0.0% / 0 | 0.0% / 0 | 0.0% / 0 | 0.0% / 0 | **0.0% / 0** ✅ | 0.0% / 0 |
+| **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
 
-> **Note on `Frames redrawn (burst)`:** This counter is **not FPS** — Android Compose only renders frames when UI pixels change. Fewer redrawn frames with **`0` Missed Vsync**, **`0` Slow uploads**, **`3.34%` jank**, and **`GPU P99 = 13 ms`** indicates fewer redundant redraws and steadier 60 FPS pacing.
+> **Note on `Frames redrawn (burst)`:** This counter is **not FPS** — Android Compose only renders frames when UI pixels change. `v1.1.4` preserves **`GPU P95 = 13 ms / P99 = 14 ms`** across all 3 consecutive series with `1280×720 ARGB_8888` TMDB backdrops active, and executes the `1200 ms` automatic crossfade at **`60 FPS`** (`74` frames, `0` Missed Vsync, `2.70%` jank).
 >
-> **Note on the `4950 ms` GPU bucket:** In Android `dumpsys gfxinfo`, `4950 ms` is the histogram overflow bucket (`> 25 ms`), not an actual 4.95 s stall. With the isolated `sw|...` Coil cache key and bounded Jellyfin collage fetch, `v1.1.1` eliminates the `4950 ms` bucket across all 3 series (`GPU P99 = 16 ms` in R2, `14 ms` in R3).
+> **Note on Lint (`v1.1.4`):** Removed redundant legacy `mipmap-{mdpi..xxxhdpi}` PNGs, `mipmap-anydpi-v26`, and unused `drawable/ic_launcher_vector.xml`, reducing `lintRelease` from `27` warnings to **`6` informational warnings (`0` errors)**.
 
 ### How to Reproduce the Benchmarks
 
@@ -124,13 +125,13 @@ Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `du
    ```
 3. **Run the 3-series D-Pad burst benchmark** (5 s settle between runs so previous animations/IO never contaminate the next burst):
    ```bash
-   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.1.json
+   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.4.json
    # Add --compile right after an adb install -r if Dexopt shows `verify`:
-   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --compile --series 3 --settle 5 --out bench-v1.1.1.json
+   python3 tools/bench.py --serial <TV_BOX_IP>:5555 --compile --series 3 --settle 5 --out bench-v1.1.4.json
    ```
 4. **Compare two runs side-by-side:**
    ```bash
-   python3 tools/bench.py --compare bench-base.json bench-v1.1.1.json
+   python3 tools/bench.py --compare bench-base.json bench-v1.1.4.json
    ```
 5. **Verify `0.0 %` idle CPU** (on Home with no D-Pad input):
    ```bash

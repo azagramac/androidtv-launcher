@@ -298,6 +298,20 @@ class TmdbCatalogRepository(context: Context) {
 
     companion object {
         const val TMDB_SEARCH_SCHEME = "tmdb-search"
+        private const val TMDB_W780_PREFIX = "https://image.tmdb.org/t/p/w780"
+        private const val TMDB_W1280_PREFIX = "https://image.tmdb.org/t/p/w1280"
+        private const val TMDB_ORIGINAL_PREFIX = "https://image.tmdb.org/t/p/original"
+
+        /**
+         * Mejora exclusivamente la URL de fondo TMDB sin tocar la resolución de las tarjetas del carrusel:
+         *  - Hasta QHD (1440p): `w1280`
+         *  - Superficie UHD 4K (2160p): `original`
+         */
+        fun resolveWallpaperUrl(url: String, preferOriginal: Boolean): String {
+            if (!url.startsWith(TMDB_W780_PREFIX)) return url
+            val targetPrefix = if (preferOriginal) TMDB_ORIGINAL_PREFIX else TMDB_W1280_PREFIX
+            return targetPrefix + url.removePrefix(TMDB_W780_PREFIX)
+        }
         private const val WATCH_REGION = "ES"
         private const val LANGUAGE = "es-ES"
         private const val MAX_ITEMS = 12

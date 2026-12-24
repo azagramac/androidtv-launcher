@@ -30,7 +30,7 @@ If you are installing the APK for the first time directly on your Android TV 14+
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.3-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.4-release.apk
 ```
 
 *(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
@@ -69,9 +69,9 @@ adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 5
 
 *(Optional, testing only: `adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher`.)*
 
-## 6. Configure TMDB (Optional)
+## 6. Configure Jellyfin & TMDB (Optional)
 
-Configure **TMDB** directly from **Settings → Content providers → TMDB API** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md)), or restore `tv_launcher_backup.json` via **Settings → Import**:
+Configure **Jellyfin API Key** and/or **TMDB API Key** directly from **Settings → Content providers** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md)), or restore `tv_launcher_backup.json` via **Settings → Import**:
 
 ```json
 {
