@@ -48,7 +48,7 @@
 
 ### 🎨 Immersive 3-Layer Material 3 Expressive Home
 - **Full-Screen Dynamic Ambient Wallpaper:**
-  - **Streaming Platforms (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime):** Clean 16:9 TMDB backdrops with dual readability scrims and static `10 s` automatic rotation while idle.
+  - **Streaming Platforms (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime):** Adaptive HD/4K TMDB backdrops (`w1280` → `1280×720` up to QHD; `original` → `1920×1080` on real 4K surfaces) baked in `ARGB_8888` (zero banding) with dual readability scrims, anticipated preloading, and a `1200 ms` `FastOutSlowInEasing` alpha crossfade every `10 s` while idle.
   - **Jellyfin Local Media Server:** Tilted diagonal poster collage (`-14°`) generated directly from your local movies and series via Android TV's native `TvProvider`.
   - **Apps Without Feeds (YouTube, TDT Spain, TV, Google Play, Spotify):** Softly blends each app's official Leanback artwork in the upper-right over deep `#0B0E11`—zero clutter, zero boxes, zero *"Open app"* button.
 - **Color-Reactive Glowing Dock & Unified App Grid:** Every app card displays a crisp dual-color gradient border (e.g., Jellyfin violet → cyan, Disney+ teal → green, Prime Video blue) and a subtle elliptical SDF outer glow contained cleanly inside dock spacing—zero neighbor tinting or square clipping.
@@ -62,20 +62,20 @@
 - **Built-In Material 3 Expressive OTA Updater:** Checks GitHub Releases once per reboot (5 minutes after boot + `20 s` post-launch quiet window), stays branch-aware and downgrade-safe, uses `LinearWavyProgressIndicator`, handles Android TV 14 install cancellation gracefully, and cleans up cached APKs automatically.
 
 ### ⚡ Verified 60 FPS Performance & NAND Flash Longevity
-- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Full-screen wallpapers (`640×360` `RGB_565` → `HARDWARE`), off-UI SDF card halos (`96×64` `HARDWARE`), and lightweight `Box` + `drawWithCache` carousel/dock cards resolve cached previews synchronously in **`0–1 ms`** with zero debounce.
-- **Static Idle Wallpapers (`0.0 %` CPU):** Zero continuous animation loops at rest; only TMDB-backed streaming apps rotate static backdrops every `10 s` with a `500 ms` crossfade, resetting on any D-Pad input and cancelling when backgrounded.
+- **Pre-Baked Hardware Texture Pipeline & 0–1 ms RAM Fast-Path:** Adaptive full-screen wallpapers (`1280×720` up to QHD / `1920×1080` in 4K, `ARGB_8888` → `HARDWARE` in a `24 MiB` byte-budgeted RAM `LruCache`), off-UI SDF card halos (`96×64` `HARDWARE`), and lightweight `Box` + `drawWithCache` carousel/dock cards (`396×224` `RGB_565` `HARDWARE`) resolve cached previews synchronously in **`0–1 ms`** with zero debounce.
+- **Static Idle Wallpapers (`0.0 %` CPU):** Zero continuous animation loops at rest; only TMDB-backed streaming apps rotate static backdrops every `10 s` with anticipated preloading and a **`1200 ms` `FastOutSlowInEasing` alpha-only crossfade**, while D-Pad navigation switches immediately with zero queued transitions and rotation cancels when backgrounded.
 - **Per-App Isolation & Cold-Boot Self-Healing:** Parallel `SupervisorJob` prewarming, strict HTTP timeouts, RAM negative-cache cooldowns, and automatic recovery the instant Wi-Fi or Ethernet connects after a reboot.
 - **Smart `MemoryTrimPolicy` & NAND Protection:** Isolated `StateFlow`s prevent root/dock recompositions, VRAM caches are freed only when backgrounded under pressure, Coil 3 runs **RAM-only** (`CachePolicy.DISABLED`), feedless apps cache `emptyList()` in RAM, and metadata/OTA state (`.version`) write to disk only when meaningful fields actually change.
 - **R8 + Full-Package Baseline Profile:** Ships minified, resource-shrunk, and bundled with `baseline-prof.txt` covering hot Compose/Coil paths for automatic ART **`speed-profile`** compilation on Android 14.
 
 ---
 
-## 🆕 What's New in `v1.1.3`
+## 🆕 What's New in `v1.1.4`
 
-- **Cleaner Icon-Only Home Dock:** Removed redundant app name labels beneath dock cards on **Home** (`showLabel = false` in `AppDock`) while keeping labels in **Apps**, eliminating a `Text` layout/draw pass per card.
-- **Upgraded Toolchain & AndroidX Stack:** Updated **AGP `9.5.3`**, **Kotlin `2.5.0`**, **Compose BOM `2026.12.00`**, **DataStore `1.3.0`**, **Core KTX `1.20.0`**, **Activity Compose `1.13.1`**, **Lifecycle `2.11.1`**, **Coroutines `1.11.0`**, **Palette `1.1.0`**, **KSP `2.3.16`**, and **org.json `20261213`**.
-- **Structured Concurrency Cleanup:** Removed redundant `SupervisorJob()` arguments in `viewModelScope.launch(...)` flagged by Kotlin `2.5.0` / Coroutines `1.11.0`.
-- **Previous `v1.1.2` / `v1.1.1` features retained:** Dual-mode Jellyfin (direct HTTP/HTTPS API with `8096` default port + native `TvProvider` fallback), Material 3 Expressive OTA updater, static zero-CPU wallpapers with `10 s` TMDB-only rotation, official adaptive icon, and lightweight `Box` cards.
+- **Adaptive HD/4K Ambient Wallpapers (Zero Banding):** Upgraded the background pipeline in `AmbientWallpaperLayer` & `TmdbCatalogRepository` from fixed `640×360 RGB_565` (`w780`) to surface-aware **`1280×720` (`TMDB w1280`)** on HD/FHD/QHD and **`1920×1080` (`TMDB original`)** on real 4K surfaces, baked in **`ARGB_8888`** (`HARDWARE`) to eliminate dark-scrim color banding while leaving carousel cards (`396×224 RGB_565 HARDWARE`) untouched.
+- **Double-Buffered `1200 ms` Crossfade & Anticipated Preload:** Explicit `baseBitmap` / `nextBitmap` double buffering with `24 MiB` byte-budgeted RAM-only `LruCache` (`0` extra NAND writes), background preloading before the `10 s` deadline, and a `1200 ms` `FastOutSlowInEasing` alpha-only crossfade for automatic TMDB rotation — while manual D-Pad navigation remains instant (zero crossfade, zero queued transitions).
+- **Android Lint Cleanup (27 → 6 informational warnings, 0 errors):** Removed redundant legacy `mipmap-{mdpi..xxxhdpi}` PNGs, `mipmap-anydpi-v26`, and unused `drawable/ic_launcher_vector.xml`, keeping adaptive `mipmap-anydpi/ic_launcher*.xml` with `<monochrome>`.
+- **Previous `v1.1.3` / `v1.1.2` features retained:** Icon-only Home dock (`showLabel = false`), upgraded AndroidX/Kotlin `2.5.0` + Compose BOM `2026.12.00` stack, dual-mode Jellyfin (direct HTTP/HTTPS API + native `TvProvider` fallback), and Material 3 Expressive OTA updater.
 
 ---
 
@@ -83,27 +83,27 @@
 
 Measured under real ART **`speed-profile`** across Home (dock + carousel) and Apps (horizontal + vertical) D-Pad bursts using [`tools/bench.py`](tools/bench.py) (`--series 3 --settle 5`, `dumpsys gfxinfo framestats`):
 
-| Metric | `v1.0.1` B2 | `v1.1.0-testing.13` | `v1.1.1` | **`v1.1.2`** | Budget / Target |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Cold start** (`onWindowFocusChanged`) | 306 ms | 287 ms | 294 ms | **375 ms** | Fast boot |
-| **Jellyfin cold poster load** | — | ~15 s (`ImageProvider`) | ~10–15 s (`ImageProvider`) | **~0.5–1.5 s** *(direct API)* ✅ | Instant |
-| **Frames redrawn (burst)** | 509 | 595 | 559 | **479** *(fewer redraws)* | Lower = less work |
-| **Janky frames** | 2.63% | 6.61% | 3.76% | **3.34%** *(R3)* ✅ | < 5.0% |
-| **Missed Vsync / Slow uploads** | 0 / 0 | 2 / 1 | 0 / 0 | **0 / 0** ✅ | 0 / 0 |
-| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 23 / 36 / 53 / 109 ms | 20 / 28 / 32 / 69 ms | **19 / 29 / 34 / 57 ms** *(R3)* ✅ | — |
-| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 14 / 15 / 4950 ms | 11 / 13 / 13 / 14 ms | **9 / 12 / 13 / 13 ms** ✅ | ≤ 16.67 ms |
-| **GPU Memory** | 26.60 MB | 21.39 MB | 20.08 MB | **23.86 MB** | Low VRAM |
-| **Cached preview latency** | 0–1 ms | 0–1 ms | 0–1 ms | **0–1 ms** ✅ | 0–1 ms |
+| Metric | `v1.0.1` B2 | `v1.1.1` | `v1.1.2` | `v1.1.3` | **`v1.1.4`** *(TMDB `w1280`)* | Budget / Target |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Cold start** (`onWindowFocusChanged`) | 306 ms | 294 ms | 375 ms | 334 ms | **348 ms** | Fast boot |
+| **Jellyfin cold poster load** | — | ~10–15 s | ~0.5–1.5 s ✅ | ~0.5–1.5 s ✅ | **~0.5–1.5 s** *(direct API)* ✅ | Instant |
+| **Frames redrawn (burst)** | 509 | 559 | 479 | 483 | **503** | Smooth 60 Hz |
+| **Janky frames** | 2.63% | 3.76% | 3.34% | 2.78% | **4.15%** *(S2: 3.97%)* | < 5.0% |
+| **Missed Vsync / Slow uploads** | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | **0 / 0** ✅ | 0 / 0 |
+| **Total P50 / P90 / P95 / P99** | 20 / 23 / 26 / 53 ms | 20 / 28 / 32 / 69 ms | 19 / 29 / 34 / 57 ms | 20 / 28 / 32 / 48 ms | **20 / 29 / 34 / 61 ms** ✅ | — |
+| **GPU P50 / P90 / P95 / P99** | 10 / 13 / 14 / 15 ms | 11 / 13 / 13 / 14 ms | 9 / 12 / 13 / 13 ms | 10 / 13 / 13 / 14 ms | **10 / 13 / 13 / 14 ms** ✅ | ≤ 16.67 ms |
+| **GPU Memory** | 26.60 MB | 20.08 MB | 23.86 MB | 23.53 MB | **31.66 MB** *(24 MiB HD cache)* | Stable VRAM |
+| **Idle CPU / Extra NAND writes** | 0.0% / 0 | 0.0% / 0 | 0.0% / 0 | 0.0% / 0 | **0.0% / 0** ✅ | 0.0% / 0 |
 
-*(Note: `Frames redrawn (burst)` is **not FPS** — Android only draws frames when content changes. Fewer redrawn frames alongside `0` Missed Vsync and `GPU P99 = 13 ms` means less wasted work and smoother 60 FPS pacing.)*
+*(Note: `Frames redrawn (burst)` is **not FPS** — Android only draws frames when content changes. `v1.1.4` maintains `GPU P95 = 13 ms / P99 = 14 ms` across all 3 consecutive series with `1280×720 ARGB_8888` TMDB wallpapers active, and renders the `1200 ms` automatic crossfade at `60 FPS` with `0` Missed Vsync and `2.70%` jank.)*
 
 ### Reproduce the benchmark
 ```bash
 # Requires Python 3 + adb connected to your Android TV box
-python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.2.json
+python3 tools/bench.py --serial <TV_BOX_IP>:5555 --series 3 --settle 5 --out bench-v1.1.4.json
 
 # Optional: compare two saved benchmark runs side-by-side
-python3 tools/bench.py --compare bench-base.json bench-v1.1.2.json
+python3 tools/bench.py --compare bench-base.json bench-v1.1.4.json
 ```
 *(Add `--compile` only right after an `adb install -r` to trigger `speed-profile` immediately; Android 14 applies it automatically on idle. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#how-to-reproduce-the-benchmarks) for idle CPU checks and full details.)*
 
@@ -133,7 +133,7 @@ python3 tools/bench.py --compare bench-base.json bench-v1.1.2.json
 ### Option 2: Install via ADB (Power Users / Stock Launcher Override)
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.3-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.4-release.apk
 adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
 adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
@@ -155,5 +155,5 @@ adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME
 ## 🔒 Privacy & Status
 
 - **Zero Ads · Zero Trackers · Zero Accounts:** External calls are strictly opt-in (optional TMDB API key and one-per-boot GitHub Releases OTA check).
-- **Current Target Release:** `v1.1.3` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
+- **Current Target Release:** `v1.1.4` (`master` for stable releases, `develop` for develop pre-releases, `feature/*` / `fix/*` / `hotfix/*` for testing pre-releases).
 - **Maintainer:** [@azagramac](https://github.com/azagramac)
