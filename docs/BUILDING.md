@@ -8,7 +8,7 @@
 ## Gradle Commands
 
 ```bash
-# Run JVM unit tests (includes OtaUpdateTest & JellyfinOrderingTest)
+# Run JVM unit tests (includes OtaUpdateTest, JellyfinOrderingTest & WallpaperProfileTest)
 ./gradlew :app:testDebugUnitTest
 
 # Run Android Lint (release)
@@ -43,11 +43,11 @@ To embed a TMDB API key (v3 API Key or v4 Read Access Bearer Token) into `BuildC
 
 The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs automatically on pushes to `develop`, `main`/`master`, `v*` tags, or manual `workflow_dispatch` (no manual inputs required):
 
-| Branch / Trigger | Tag & `VERSION_NAME` | APK Artifact | `versionCode` | GitHub Channel |
+| Branch / Trigger | Tag & `VERSION_NAME` | APK Artifact | `versionCode` | Distribution |
 | :--- | :--- | :--- | :--- | :--- |
-| **`feature/*`, `hotfix/*`, `fix/*`** (`workflow_dispatch`) | `v<ver>-testing.<N>` | `androidtv-launcher-v<ver>-<N>-testing.apk` | `M*1000000 + m*10000 + p*100 + N` | Pre-release |
-| **`develop`** (push / merged PR) | `v<ver>-develop.<N>` | `androidtv-launcher-v<ver>-<N>-develop.apk` | `M*1000000 + m*10000 + p*100 + N` | Pre-release |
-| **`main` / `master`** (push / merged PR) | `v<ver>` | `androidtv-launcher-v<ver>-release.apk` | `M*1000000 + m*10000 + p*100 + 99` | **Latest (Stable)** |
+| **`feature/*`, `hotfix/*`, `fix/*`** (`workflow_dispatch`) | `v<ver>-testing` | `androidtv-launcher-v<ver>-testing.apk` | `M*1000000 + m*10000 + p*100 + 1` | **Workflow Artifact + Summary only** *(no GitHub Release, 14-day retention)* |
+| **`develop`** (push / merged PR) | `v<ver>-develop` | `androidtv-launcher-v<ver>-develop.apk` | `M*1000000 + m*10000 + p*100 + 1` | **Unified Pre-release** *(updated in-place per version)* |
+| **`main` / `master`** (push / merged PR) | `v<ver>` | `androidtv-launcher-v<ver>-release.apk` | `M*1000000 + m*10000 + p*100 + 99` | **Latest (Stable) GitHub Release** |
 
 ### Pipeline Steps
 1. Sets up JDK 21, Gradle cache, and Android SDK `37.1`.

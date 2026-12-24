@@ -16,7 +16,19 @@ If you are installing the APK for the first time directly on your Android TV 14+
 2. **First launch (`READ_TV_LISTINGS`):** Open **Android TV Launcher** and accept the system permission prompt. This enables native Android TV channels (`YouTube`, `Spotify`, and `Jellyfin` if you do not set an API key). If denied, the launcher still works without crashing.
 3. **Set as default Home screen:** Press the **Home** button on your remote and select **Android TV Launcher → Always**. *(Only if your firmware blocks the Home chooser, use Sections 1–4 via ADB below.)*
 4. **Automatic `speed-profile` compilation:** Right after sideloading, Android starts in `verify` mode. On first launch, `androidx.profileinstaller` installs the bundled `assets/dexopt/baseline.prof`, and Android 14 compiles it automatically to **`speed-profile`** during the first idle cycle (`bg-dexopt-job`) while plugged in.
-5. **Updates & settings:** Subsequent updates arrive automatically via the **built-in OTA updater** (preserving all settings and API keys). Note that **uninstalling** the app deletes all local settings, `.version`, and any backup inside `Android/data/dev.azagra.tvlauncher/`.
+5. **Updates & OTA permission:** Subsequent updates arrive automatically via the **built-in OTA updater** (preserving all settings and API keys). The **first time** you tap **Update**, Android TV 14 will ask you to enable **Install unknown apps** (`REQUEST_INSTALL_PACKAGES`) for **Android TV Launcher**; the launcher opens the exact system screen automatically. Note that **uninstalling** the app deletes all local settings, `.version`, and any backup inside `Android/data/dev.azagra.tvlauncher/`.
+
+---
+
+## 🔐 Permissions Overview
+
+| Permission | Type | Why it is needed | How to grant |
+| --- | --- | --- | --- |
+| **`REQUEST_INSTALL_PACKAGES`** *(Install unknown apps)* | Special app access | Required to install downloaded `.apk` updates through the **built-in OTA updater** | Prompted automatically on first OTA update (**Settings → Apps → Special app access → Install unknown apps → Android TV Launcher → Allow**), or via ADB: `adb shell appops set dev.azagra.tvlauncher REQUEST_INSTALL_PACKAGES allow` |
+| **`READ_TV_LISTINGS`** | Runtime | Reads native Android TV home channels (`YouTube`, `Spotify`, and `Jellyfin` when no API key is set) | Prompted on first launch, or via ADB: `adb shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS` |
+| **`REQUEST_DELETE_PACKAGES`** | Install-time | Opens Android's standard uninstall dialog when you pick **Uninstall** from an app's long-press menu | Granted automatically at install (always asks user confirmation before uninstalling any app) |
+| **`INTERNET` / `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE`** | Install-time | Optional Jellyfin/TMDB API calls, per-boot GitHub Releases OTA check, Wi-Fi/Ethernet status, and VPN badge (`TRANSPORT_VPN`) | Granted automatically at install |
+| **`READ_EPG_DATA`** | Install-time | Companion permission for native Android TV preview program rows | Granted automatically at install (cannot be changed with `pm grant`) |
 
 ---
 
@@ -30,18 +42,22 @@ If you are installing the APK for the first time directly on your Android TV 14+
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.3-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.4-release.apk
 ```
 
 *(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*
 
-## 3. Grant Native TV Listings Permission (Jellyfin)
+## 3. Grant Required Permissions via ADB (TV Listings & OTA Updates)
 
 ```bash
+# Native Android TV channels (YouTube, Spotify, Jellyfin fallback)
 adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
+
+# Optional: pre-authorize built-in OTA updates (Install unknown apps)
+adb -s <TV_BOX_IP>:5555 shell appops set dev.azagra.tvlauncher REQUEST_INSTALL_PACKAGES allow
 ```
 
-*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and cannot be changed with `pm grant`. No Jellyfin API token or URL is needed.)*
+*(Note: `com.android.providers.tv.permission.READ_EPG_DATA` is an install-time permission declared in `AndroidManifest.xml` and cannot be changed with `pm grant`.)*
 
 ## 4. Set as Default Launcher
 
@@ -69,9 +85,9 @@ adb -s <TV_BOX_IP>:5555 shell "dumpsys package dev.azagra.tvlauncher | grep -A 5
 
 *(Optional, testing only: `adb -s <TV_BOX_IP>:5555 shell cmd package compile -m speed-profile -f dev.azagra.tvlauncher`.)*
 
-## 6. Configure TMDB (Optional)
+## 6. Configure Jellyfin & TMDB (Optional)
 
-Configure **TMDB** directly from **Settings → Content providers → TMDB API** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md)), or restore `tv_launcher_backup.json` via **Settings → Import**:
+Configure **Jellyfin API Key** and/or **TMDB API Key** directly from **Settings → Content providers** on the TV (see [**`docs/PROVIDERS.md`**](PROVIDERS.md)), or restore `tv_launcher_backup.json` via **Settings → Import**:
 
 ```json
 {

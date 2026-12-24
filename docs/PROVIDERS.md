@@ -1,4 +1,4 @@
-# Content Providers Guide (Jellyfin & TMDB — `v1.1.2`)
+# Content Providers Guide (Jellyfin & TMDB — `v1.1.4`)
 
 Starting with **`v1.1.2`**, **Jellyfin supports dual mode**:
 1. **Direct Jellyfin API (recommended):** Configure **Server URL + API Key** in **Settings → Content providers → Jellyfin API Key** for instant `< 1 s` loading, crisp `16:9` cards, and zero CPU overhead on the TV box.
@@ -63,8 +63,8 @@ When a **Music** library is included in a user's Jellyfin home-screen preference
 ## 2. TMDB API (Prime Video, Disney+, Netflix, Max, Apple TV+, SkyShowtime)
 
 On Android TV 14, third-party apps often embed promotional badges (*"New movie"*, *"Top 10"*) inside their `TvProvider` thumbnails. When a **TMDB API key** is configured, **TMDB takes priority over `TvProvider`** for supported streaming apps so you get:
-- Clean, text-free 16:9 backdrops (`w780` → pre-baked `640×360` `RGB_565` `HARDWARE`).
-- Automatic **10-second static backdrop rotation** (`500 ms` crossfade, paused and reset on any D-Pad input).
+- Clean, text-free 16:9 backdrops at adaptive resolution: **`w1280` → `1280×720` `ARGB_8888` `HARDWARE`** on HD/FHD/QHD surfaces and **`original` → `1920×1080` `ARGB_8888` `HARDWARE`** on real 4K surfaces (zero dark-scrim banding; carousel cards stay `w780` → `396×224` `RGB_565` `HARDWARE`).
+- Automatic **10-second static backdrop rotation** with anticipated background preloading and a **`1200 ms` `FastOutSlowInEasing` alpha-only crossfade** (manual D-Pad navigation switches immediately with zero queued transitions).
 - Spanish (`es-ES` / `ES`) trending & new-release carousels.
 
 ### How to get a free TMDB API Key
@@ -77,7 +77,7 @@ On Android TV 14, third-party apps often embed promotional badges (*"New movie"*
    Both formats are auto-detected by the launcher.
 
 ### How to enter it in the launcher
-1. On your TV, go to **Settings → Content providers → TMDB API**.
+1. On your TV, go to **Settings → Content providers → TMDB API Key**.
 2. Paste your v3 API Key or v4 Read Access Token and press **DPAD_DOWN → Save**.
 3. *(Optional for self-builds)*: if the APK was compiled with `TMDB_API_KEY` in `local.properties` or GitHub Secrets, the drawer shows **Built-in** and works automatically without entering a key. Leaving the field empty falls back to the built-in key.
 
