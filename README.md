@@ -10,22 +10,16 @@
   </p>
 
   <p>
-    <a href="https://github.com/azagramac/androidtv-launcher/releases/latest">
-      <img src="https://img.shields.io/github/v/release/azagramac/androidtv-launcher?sort=semver&style=flat-square&logo=github&label=Release&color=3B82F6" alt="Latest Release" />
-    </a>
-    <a href="https://github.com/azagramac/androidtv-launcher/actions/workflows/release.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/azagramac/androidtv-launcher/release.yml?style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" />
-    </a>
-    <a href="https://github.com/azagramac/androidtv-launcher/releases">
-      <img src="https://img.shields.io/github/downloads/azagramac/androidtv-launcher/total?style=flat-square&logo=android&logoColor=white&label=Downloads&color=2E7D32" alt="Downloads" />
-    </a>
-    <img src="https://img.shields.io/badge/Android%20TV-14%2B%20(API%2034)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android TV 14+" />
+    <a href="https://github.com/azagramac/androidtv-launcher/releases/latest"><img src="https://img.shields.io/github/v/release/azagramac/androidtv-launcher?sort=semver&style=flat-square&logo=github&label=Release&color=a9d804" alt="Latest Release" /></a>
+    <a href="https://github.com/azagramac/androidtv-launcher/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/azagramac/androidtv-launcher/release.yml?style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/azagramac/androidtv-launcher/releases"><img src="https://img.shields.io/github/downloads/azagramac/androidtv-launcher/total?style=flat-square&logo=android&logoColor=white&label=Downloads&color=356ac3" alt="Downloads" /></a>
+    <img src="https://img.shields.io/badge/Android%20TV-14%2B%20(API%2034)-2a8642?style=flat-square&logo=android&logoColor=white" alt="Android TV 14+" />
     <img src="https://img.shields.io/badge/Kotlin-100%25-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
-    <a href="https://www.paypal.com/paypalme/AzagraMac">
-      <img src="https://img.shields.io/badge/Support-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Support via PayPal" />
-    </a>
+  <p>
+    <a href="https://www.paypal.com/paypalme/AzagraMac"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donate via PayPal" /></a>
   </p>
 </div>
+
 
 ---
 
