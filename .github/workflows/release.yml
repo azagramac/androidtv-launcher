@@ -91,7 +91,7 @@ jobs:
 
           echo "✅ Keystore ready"
 
-      - name: 🏷️ Resolve version and release tag
+      - name: 🏷️ Resolve version and release channel
         id: meta
         run: |
           set -euo pipefail
@@ -102,75 +102,67 @@ jobs:
           fi
 
           git fetch --tags --force >/dev/null 2>&1 || true
-          BASE_ESCAPED="${BASE_VERSION//./\\.}"
-
-          NEXT_BUILD_FOR() {
-            local suffix="$1"
-            local last
-            last=$(git tag -l "v${BASE_VERSION}-${suffix}.*" | sed -n "s/^v${BASE_ESCAPED}-${suffix}\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
-            echo $(( ${last:-0} + 1 ))
-          }
 
           REF_NAME="${GITHUB_REF_NAME:-}"
           CHANNEL_KIND="testing"
           IS_PRERELEASE="true"
+          PUBLISH_RELEASE="false"
 
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             TAG="${REF_NAME}"
-            if [[ "${TAG}" == *-develop.* ]]; then
+            if [[ "${TAG}" == *-develop ]]; then
               CHANNEL_KIND="develop"
               IS_PRERELEASE="true"
+              PUBLISH_RELEASE="true"
             elif [[ "${TAG}" == *-* ]]; then
               CHANNEL_KIND="testing"
               IS_PRERELEASE="true"
+              PUBLISH_RELEASE="false"
             else
               CHANNEL_KIND="release"
               IS_PRERELEASE="false"
+              PUBLISH_RELEASE="true"
             fi
           elif [ "${REF_NAME}" = "main" ] || [ "${REF_NAME}" = "master" ]; then
             CHANNEL_KIND="release"
             IS_PRERELEASE="false"
+            PUBLISH_RELEASE="true"
             TAG="v${BASE_VERSION}"
           elif [ "${REF_NAME}" = "develop" ]; then
+            # Pre-release única por versión en develop (se actualiza in-place en GitHub Releases sin generar basura)
             CHANNEL_KIND="develop"
             IS_PRERELEASE="true"
-            DEV_NUM=$(NEXT_BUILD_FOR "develop")
-            TAG="v${BASE_VERSION}-develop.${DEV_NUM}"
+            PUBLISH_RELEASE="true"
+            TAG="v${BASE_VERSION}-develop"
           else
-            # Ramas feature/*, hotfix/*, fix/* y cualquier otra rama de trabajo -> testing
+            # Ramas feature/*, hotfix/*, fix/* y cualquier otra rama de trabajo: solo artifact interno en el summary
             CHANNEL_KIND="testing"
             IS_PRERELEASE="true"
-            TEST_NUM=$(NEXT_BUILD_FOR "testing")
-            TAG="v${BASE_VERSION}-testing.${TEST_NUM}"
+            PUBLISH_RELEASE="false"
+            TAG="v${BASE_VERSION}-testing"
           fi
 
           EFFECTIVE_VERSION="${TAG#v}"
           BASE_SEMVER="${EFFECTIVE_VERSION%%-*}"
           RELEASE_NAME="${TAG}"
-
-          BUILD_NUM="1"
-          if [[ "${TAG}" =~ \.(0*[0-9]+)$ ]]; then
-            BUILD_NUM=$((10#${BASH_REMATCH[1]}))
-          fi
+          BUILD_NUM="${GITHUB_RUN_NUMBER}"
 
           IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "${BASE_SEMVER}"
           V_MAJOR=${V_MAJOR:-1}; V_MINOR=${V_MINOR:-0}; V_PATCH=${V_PATCH:-0}
 
           if [ "${CHANNEL_KIND}" = "release" ]; then
             MAKE_LATEST="true"
-            BUILD_NUM="${GITHUB_RUN_NUMBER}"
             APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-release.apk"
             VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + 99 ))
           elif [ "${CHANNEL_KIND}" = "develop" ]; then
             MAKE_LATEST="false"
-            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-${BUILD_NUM}-develop.apk"
-            CODE_SUFFIX=$(( BUILD_NUM > 98 ? 98 : BUILD_NUM ))
-            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + CODE_SUFFIX ))
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-develop.apk"
+            # Sufijo fijo 1 para coincidir con OtaVersion.parse("vX.Y.Z-develop").versionCode (< 99 de estable)
+            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + 1 ))
           else
             MAKE_LATEST="false"
-            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-${BUILD_NUM}-testing.apk"
-            CODE_SUFFIX=$(( BUILD_NUM > 98 ? 98 : BUILD_NUM ))
-            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + CODE_SUFFIX ))
+            APK_FILENAME="androidtv-launcher-v${BASE_SEMVER}-testing.apk"
+            VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 + 1 ))
           fi
 
           echo "version=${EFFECTIVE_VERSION}" >> "${GITHUB_OUTPUT}"
@@ -179,13 +171,14 @@ jobs:
           echo "channel=${CHANNEL_KIND}" >> "${GITHUB_OUTPUT}"
           echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "publish_release=${PUBLISH_RELEASE}" >> "${GITHUB_OUTPUT}"
           echo "make_latest=${MAKE_LATEST}" >> "${GITHUB_OUTPUT}"
           echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
           echo "apk_filename=${APK_FILENAME}" >> "${GITHUB_OUTPUT}"
 
           CHANNEL_LABEL="🚀 Stable (release)"
-          [ "${CHANNEL_KIND}" = "develop" ] && CHANNEL_LABEL="🧪 Pre-release (develop)"
-          [ "${CHANNEL_KIND}" = "testing" ] && CHANNEL_LABEL="🔬 Pre-release (testing)"
+          [ "${CHANNEL_KIND}" = "develop" ] && CHANNEL_LABEL="🧪 Pre-release (develop — unified)"
+          [ "${CHANNEL_KIND}" = "testing" ] && CHANNEL_LABEL="🔬 Internal artifact (testing — no GitHub Release)"
           echo "::notice title=Release::${CHANNEL_LABEL} · ${TAG} (code ${VERSION_CODE}) · ${APK_FILENAME}"
 
       - name: 🧪 JVM unit tests
@@ -382,8 +375,30 @@ jobs:
           echo ""
           echo "::endgroup::"
 
+      - name: 📤 Upload internal testing APK artifact
+        id: upload_testing
+        if: steps.meta.outputs.publish_release != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.meta.outputs.tag }}-build-${{ steps.meta.outputs.build_number }}
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 🏷️ Update rolling develop tag
+        if: steps.meta.outputs.channel == 'develop' && steps.meta.outputs.publish_release == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git tag -f "${RELEASE_TAG}" HEAD
+          git push origin "refs/tags/${RELEASE_TAG}" --force
+
       - name: 🚀 Publish GitHub Release
         id: gh_release
+        if: steps.meta.outputs.publish_release == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -410,7 +425,7 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
           RUN_NUM: ${{ steps.meta.outputs.build_number }}
-        if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        if: steps.meta.outputs.publish_release == 'true' && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: |
           set -euo pipefail
           CAPTION_FILE="${RUNNER_TEMP}/tg_caption.html"
@@ -463,6 +478,8 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          CHANNEL_KIND: ${{ steps.meta.outputs.channel }}
+          PUBLISH_RELEASE: ${{ steps.meta.outputs.publish_release }}
           IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
           APK_NAME: ${{ steps.asset.outputs.apk_name }}
           APK_SIZE: ${{ steps.asset.outputs.apk_size }}
@@ -473,10 +490,12 @@ jobs:
           TARGET_SDK: ${{ steps.asset.outputs.target_sdk }}
           CERT_SHA: ${{ steps.asset.outputs.cert_sha }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          ARTIFACT_URL: ${{ steps.upload_testing.outputs.artifact-url }}
           O_TESTS: ${{ steps.tests.outcome }}
           O_LINT: ${{ steps.lint.outcome }}
           O_BUILD: ${{ steps.build.outcome }}
           O_VERIFY: ${{ steps.asset.outcome }}
+          O_UPLOAD_TESTING: ${{ steps.upload_testing.outcome }}
           O_RELEASE: ${{ steps.gh_release.outcome }}
           O_TELEGRAM: ${{ steps.telegram.outcome }}
           JOB_STATUS: ${{ job.status }}
@@ -491,10 +510,11 @@ jobs:
             esac
           }
 
-          CHANNEL="🚀 Latest (Stable)"
-          if [ "${IS_PRERELEASE:-false}" = "true" ]; then
-            CHANNEL="🧪 Pre-release (Testing)"
-          fi
+          case "${CHANNEL_KIND:-testing}" in
+            release) CHANNEL="🚀 Latest (Stable)" ;;
+            develop) CHANNEL="🧪 Pre-release (Develop — unified)" ;;
+            *)       CHANNEL="🔬 Internal Testing (Workflow Artifact only)" ;;
+          esac
 
           HEAD="✅"
           [ "${JOB_STATUS}" != "success" ] && HEAD="❌"
@@ -509,8 +529,13 @@ jobs:
             echo "| 🔍 Android Lint | $(icon "${O_LINT}") |"
             echo "| 🔨 Build APK | $(icon "${O_BUILD}") |"
             echo "| 🔏 Signature verified | $(icon "${O_VERIFY}") |"
-            echo "| 🚀 GitHub Release | $(icon "${O_RELEASE}") |"
-            echo "| 📨 Telegram | $(icon "${O_TELEGRAM}") |"
+            if [ "${PUBLISH_RELEASE:-false}" = "true" ]; then
+              echo "| 🚀 GitHub Release | $(icon "${O_RELEASE}") |"
+              echo "| 📨 Telegram | $(icon "${O_TELEGRAM}") |"
+            else
+              echo "| 📤 Internal APK Artifact | $(icon "${O_UPLOAD_TESTING}") |"
+              echo "| 🚀 GitHub Release | ⏭️ Skipped (internal branch) |"
+            fi
             echo ""
             echo "## 📦 Artifact"
             echo "| Field | Value |"
@@ -526,6 +551,8 @@ jobs:
             echo "| 🔏 **Certificate SHA-256** | \`${CERT_SHA:-N/A}\` |"
             if [ -n "${RELEASE_URL:-}" ]; then
               echo "| 🔗 **Release** | [View on GitHub](${RELEASE_URL}) |"
+            elif [ -n "${ARTIFACT_URL:-}" ]; then
+              echo "| 🔗 **Download (internal)** | [Workflow Artifact](${ARTIFACT_URL}) *(retained 14 days)* |"
             fi
             echo ""
             if [ -f dist/RELEASE_NOTES.md ]; then
