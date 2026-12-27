@@ -62,7 +62,7 @@
     <string name="action_save">Enregistrer</string>
     <string name="action_clear">Effacer</string>
     <string name="action_cancel">Annuler</string>
-    <string name="settings_apps_theme">Thème d\'Applications</string>
+    <string name="settings_apps_theme">Thème</string>
     <string name="settings_apps_theme_sub_auto">Lever / coucher du soleil</string>
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Sombre</string>
@@ -81,4 +81,13 @@
     <string name="ota_installing">Préparation de l\'installation…</string>
     <string name="ota_permission_needed">Autorisez les sources inconnues dans les Paramètres, puis appuyez sur Installer maintenant.</string>
     <string name="ota_download_error">Impossible de télécharger la mise à jour (%1$s).</string>
+    <string name="vpn_disconnected">Déconnecté</string>
+    <string name="vpn_active_tunnel">Tunnel actif • %1$s</string>
+    <string name="settings_about">À propos</string>
+    <string name="about_installed_version">Version installée : %1$s</string>
+    <string name="about_check_updates">Rechercher des mises à jour</string>
+    <string name="about_checking_updates">Vérification…</string>
+    <string name="about_up_to_date">À jour</string>
+    <string name="about_check_error">Échec de vérification</string>
+    <string name="about_licenses_title">Licences open source</string>
 </resources>

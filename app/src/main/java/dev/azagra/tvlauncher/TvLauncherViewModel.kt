@@ -16,6 +16,7 @@ import dev.azagra.tvlauncher.data.AppHomePreviewState
 import dev.azagra.tvlauncher.data.AppsThemeMode
 import dev.azagra.tvlauncher.data.ClockState
 import dev.azagra.tvlauncher.data.IconContainerStyle
+import dev.azagra.tvlauncher.data.ManualOtaCheckOutcome
 import dev.azagra.tvlauncher.data.NavTab
 import dev.azagra.tvlauncher.data.NetworkState
 import dev.azagra.tvlauncher.data.OtaInstallResult
@@ -59,6 +60,9 @@ data class PreviewUiState(
     val imageRetryTick: Int = 0,
 )
 
+@Immutable
+enum class ManualOtaStatus { IDLE, CHECKING, UP_TO_DATE, ERROR }
+
 /**
  * Estado estructural del launcher. NO contiene `accentColor` ni `preview` para que mover el D-Pad
  * por el dock o la cuadrícula NO recomponga TvLauncherRoot ni AppDock/AppGrid (60 FPS reales).
@@ -73,6 +77,7 @@ data class TvLauncherUiState(
     val clock: ClockState = ClockState(""),
     val movingPackage: String? = null,
     val developerOptionsAvailable: Boolean = false,
+    val wireGuardAvailable: Boolean = false,
     val homeTick: Int = 0,
     val message: UiMessage? = null,
 ) {
@@ -117,16 +122,19 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
     private val _otaDialogState = MutableStateFlow<OtaDialogUiState?>(null)
     val otaDialogState: StateFlow<OtaDialogUiState?> = _otaDialogState.asStateFlow()
 
+    private val _manualOtaStatus = MutableStateFlow(ManualOtaStatus.IDLE)
+    val manualOtaStatus: StateFlow<ManualOtaStatus> = _manualOtaStatus.asStateFlow()
+
     private var downloadedOtaApk: File? = null
     private var otaDownloadJob: Job? = null
 
     val state: StateFlow<TvLauncherUiState> = combine(
-        appsRepo.apps,
+        combine(appsRepo.apps, appsRepo.wireGuardPackage) { apps, wgPkg -> apps to (wgPkg != null) },
         settingsStore.settings,
         container.network.state,
         container.clock.state,
         local,
-    ) { apps, settings, network, clock, l ->
+    ) { (apps, wgAvail), settings, network, clock, l ->
         val byPackage = apps.groupBy { it.packageName }
         TvLauncherUiState(
             tab = l.tab,
@@ -137,6 +145,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
             clock = clock,
             movingPackage = l.movingPackage,
             developerOptionsAvailable = l.developerOptionsAvailable,
+            wireGuardAvailable = wgAvail,
             homeTick = l.homeTick,
             message = l.message,
         )
@@ -148,35 +157,50 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                 .collect { appsRepo.setShowNonTvApps(it) }
         }
 
-        // Recuperación automática tras reinicio / reconexión de Wi-Fi o Ethernet:
-        // limpia los cooldowns de fallo en frío y dispara recarga inmediata del foco y del prewarm.
-        val networkOnline = container.network.state
-            .map { it !is NetworkState.Disconnected }
+        // Recuperación automática tras reinicio, reconexión de Wi-Fi/Ethernet o conmutación del túnel VPN (WireGuard):
+        // limpia los cooldowns de fallo en frío y dispara recarga inmediata del foco y del prewarm
+        // (p. ej. servidores Jellyfin accesibles exclusivamente a través del túnel WireGuard).
+        val networkRouteSignal = container.network.state
+            .map { (it !is NetworkState.Disconnected) to it.isVpnActive }
+            .distinctUntilChanged()
+        val networkOnline = networkRouteSignal
+            .map { it.first }
             .distinctUntilChanged()
 
         viewModelScope.launch {
-            var wasOffline = false
-            networkOnline.collect { online ->
-                if (online && wasOffline) {
-                    TvDiagLog.action("networkRestored", "clearing offline cooldowns and refreshing previews")
-                    previews.onNetworkRestored()
-                    _previewState.update { it.copy(imageRetryTick = it.imageRetryTick + 1) }
+            var initialized = false
+            var prevOnline = false
+            var prevVpn = false
+            networkRouteSignal.collect { (online, vpnActive) ->
+                if (initialized) {
+                    val becameOnline = online && !prevOnline
+                    val vpnChanged = online && (vpnActive != prevVpn)
+                    if (becameOnline || vpnChanged) {
+                        TvDiagLog.action(
+                            "networkRestored",
+                            "online=$online vpn=$vpnActive clearing offline cooldowns and refreshing previews",
+                        )
+                        previews.onNetworkRestored()
+                        _previewState.update { it.copy(imageRetryTick = it.imageRetryTick + 1) }
+                    }
                 }
-                wasOffline = !online
+                initialized = true
+                prevOnline = online
+                prevVpn = vpnActive
             }
         }
 
         // Precalentamiento PARALELO y AISLADO (SupervisorJob): espera al primer frame para no
         // competir con el Cold Start; si Jellyfin no tiene NAS, Prime Video, Disney+ y Netflix
         // cargan igualmente en paralelo sin esperar ni bloquearse.
-        // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected tras un reinicio.
+        // También se relanza automáticamente cuando la red pasa de Disconnected -> Connected o cambia el estado VPN.
         viewModelScope.launch {
             firstFrameReady.first { it }
             combine(
                 settingsStore.settings,
                 appsRepo.apps.map { list -> list.map { it.packageName }.toSet() }.distinctUntilChanged(),
-                networkOnline,
-            ) { s, installedPkgs, online -> Triple(s, installedPkgs, online) }
+                networkRouteSignal,
+            ) { s, installedPkgs, route -> Triple(s, installedPkgs, route) }
                 .distinctUntilChanged { old, new ->
                     old.third == new.third &&
                         old.second == new.second &&
@@ -184,7 +208,7 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
                         old.first.tmdbApiKey == new.first.tmdbApiKey &&
                         old.first.jellyfinUrl == new.first.jellyfinUrl &&
                         old.first.jellyfinApiKey == new.first.jellyfinApiKey &&
-                        old.first.pinnedPackages == new.first.pinnedPackages
+                        old.first.pinnedPackages.toSet() == new.first.pinnedPackages.toSet()
                 }
                 .collect { (s, installedPkgs, _) ->
                     if (!s.showContentPreview) return@collect
@@ -610,6 +634,40 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun resetManualOtaStatus() {
+        if (_manualOtaStatus.value != ManualOtaStatus.IDLE) {
+            _manualOtaStatus.value = ManualOtaStatus.IDLE
+        }
+    }
+
+    fun checkForUpdatesManually(onUpdateFound: () -> Unit) {
+        if (_manualOtaStatus.value == ManualOtaStatus.CHECKING) return
+        _manualOtaStatus.value = ManualOtaStatus.CHECKING
+        viewModelScope.launch {
+            when (
+                val outcome = ota.checkNow(
+                    installedVersionName = BuildConfig.VERSION_NAME,
+                    installedVersionCode = BuildConfig.VERSION_CODE,
+                )
+            ) {
+                is ManualOtaCheckOutcome.UpdateAvailable -> {
+                    _manualOtaStatus.value = ManualOtaStatus.IDLE
+                    onUpdateFound()
+                    _otaDialogState.value = OtaDialogUiState(
+                        result = outcome.result,
+                        phase = OtaDialogPhase.Prompt,
+                    )
+                }
+                ManualOtaCheckOutcome.UpToDate -> {
+                    _manualOtaStatus.value = ManualOtaStatus.UP_TO_DATE
+                }
+                ManualOtaCheckOutcome.Error -> {
+                    _manualOtaStatus.value = ManualOtaStatus.ERROR
+                }
+            }
+        }
+    }
+
     // --- Modo mover ---
     fun startMoving(app: TvAppInfo) {
         TvDiagLog.action("startMoving", "pkg=${app.packageName} label=${app.label}")
@@ -646,6 +704,8 @@ class TvLauncherViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Ajustes del sistema ---
     fun openSystemSettings() = appsRepo.openSystemSettings(Settings.ACTION_SETTINGS)
+
+    fun openVpnSettings() = appsRepo.openWireGuardOrVpnSettings()
 
     fun openNetworkSettings() {
         when (state.value.network) {

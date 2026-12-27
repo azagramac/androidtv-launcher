@@ -32,6 +32,11 @@
         <provider android:authorities="android.media.tv" />
         <provider android:authorities="org.jellyfin.androidtv.content" />
         <provider android:authorities="org.jellyfin.androidtv.integration.provider.ImageProvider" />
+        <package android:name="com.wireguard.android" />
+        <package android:name="com.wireguard.android.debug" />
+        <intent>
+            <action android:name="android.net.VpnService" />
+        </intent>
     </queries>
 
     <application

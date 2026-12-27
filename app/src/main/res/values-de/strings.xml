@@ -81,4 +81,13 @@
     <string name="ota_installing">Installation wird vorbereitet…</string>
     <string name="ota_permission_needed">Erlaube unbekannte Apps in den Einstellungen und tippe dann auf Jetzt installieren.</string>
     <string name="ota_download_error">Update konnte nicht heruntergeladen werden (%1$s).</string>
+    <string name="vpn_disconnected">Getrennt</string>
+    <string name="vpn_active_tunnel">Aktiver Tunnel • %1$s</string>
+    <string name="settings_about">Über</string>
+    <string name="about_installed_version">Installierte Version: %1$s</string>
+    <string name="about_check_updates">Nach Updates suchen</string>
+    <string name="about_checking_updates">Wird geprüft…</string>
+    <string name="about_up_to_date">Aktuell</string>
+    <string name="about_check_error">Prüfung fehlgeschlagen</string>
+    <string name="about_licenses_title">Open-Source-Lizenzen</string>
 </resources>

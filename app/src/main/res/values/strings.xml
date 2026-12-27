@@ -62,7 +62,7 @@
     <string name="action_save">Save</string>
     <string name="action_clear">Clear</string>
     <string name="action_cancel">Cancel</string>
-    <string name="settings_apps_theme">Apps view theme</string>
+    <string name="settings_apps_theme">Theme</string>
     <string name="settings_apps_theme_sub_auto">Sunrise / sunset schedule</string>
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Dark</string>
@@ -82,4 +82,16 @@
     <string name="ota_installing">Preparing installation…</string>
     <string name="ota_permission_needed">Allow installing unknown apps in Settings, then press Install now.</string>
     <string name="ota_download_error">Could not download update (%1$s).</string>
+    <string name="vpn_wireguard" translatable="false">WireGuard</string>
+    <string name="vpn_generic" translatable="false">VPN</string>
+    <string name="vpn_disconnected">Disconnected</string>
+    <string name="vpn_active_tunnel">Active tunnel • %1$s</string>
+    <string name="settings_about">About</string>
+    <string name="about_installed_version">Installed version: %1$s</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_checking_updates">Checking…</string>
+    <string name="about_up_to_date">Up to date</string>
+    <string name="about_check_error">Could not check</string>
+    <string name="about_licenses_title">Open-source licenses</string>
+    <string name="about_github_repo" translatable="false">https://github.com/azagramac/androidtv-launcher</string>
 </resources>

@@ -251,5 +251,16 @@ class OtaUpdateTest {
                 releases = listOf(release("v1.1.4-develop", isPrerelease = true), release("v1.1.3", isPrerelease = false)),
             ),
         )
+
+        // Usuario en estable v1.1.4 recibe actualización a v1.1.5 estable.
+        val v115Stable = OtaVersion.parse("v1.1.5")!!
+        assertEquals(1_010_599, v115Stable.versionCode)
+        val upgrade114To115 = OtaReleaseSelector.select(
+            installed = v114Stable,
+            installedVersionCode = v114Stable.versionCode,
+            releases = listOf(release("v1.1.4", isPrerelease = false), release("v1.1.5", isPrerelease = false)),
+        )
+        assertNotNull(upgrade114To115)
+        assertEquals("v1.1.5", upgrade114To115!!.primaryUpdate.tagName)
     }
 }

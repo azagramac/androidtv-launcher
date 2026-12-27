@@ -81,6 +81,7 @@ fun TopBar(
     modifier: Modifier = Modifier,
     isAppsView: Boolean = false,
     isAppsLight: Boolean = false,
+    isWireGuardAvailable: Boolean = false,
 ) {
     val appsSurfaceMix by animateFloatAsState(
         targetValue = if (isAppsView) 1f else 0f,
@@ -185,7 +186,9 @@ fun TopBar(
             NetworkIndicator(network, tint = pillIdleText)
             if (network.isVpnActive) {
                 Spacer(Modifier.width(8.dp))
-                VpnActiveBadge()
+                val useWgIcon = isWireGuardAvailable ||
+                    network.vpnInterface?.startsWith("wg", ignoreCase = true) == true
+                VpnActiveBadge(isWireGuard = useWgIcon)
             }
             Spacer(Modifier.width(10.dp))
             Text(
@@ -257,18 +260,18 @@ private fun NavPill(
 }
 
 @Composable
-private fun VpnActiveBadge() {
+private fun VpnActiveBadge(isWireGuard: Boolean = false) {
     Row(
         modifier = Modifier
             .clip(CircleShape)
             .background(Color(0xFF30D158))
             .padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Lock,
-            contentDescription = "VPN",
+            imageVector = if (isWireGuard) BrandVectors.WireGuard else Icons.Rounded.Lock,
+            contentDescription = if (isWireGuard) "WireGuard VPN" else "VPN",
             tint = Color(0xFF06290F),
             modifier = Modifier.size(12.dp),
         )

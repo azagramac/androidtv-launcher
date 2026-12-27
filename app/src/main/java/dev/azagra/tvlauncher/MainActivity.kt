@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         TvDiagLog.lifecycle("onStart")
         container.isHomeVisible = true
+        container.network.refresh()
         container.apps.setUiVisible(true)
         container.previews.setUiVisible(true)
         viewModel.setForeground(true)

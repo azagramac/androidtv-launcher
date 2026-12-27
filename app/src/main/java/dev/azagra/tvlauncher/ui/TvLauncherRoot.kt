@@ -222,6 +222,7 @@ fun TvLauncherRoot(state: TvLauncherUiState, viewModel: TvLauncherViewModel) {
                 tab = state.tab,
                 network = state.network,
                 clock = state.clock,
+                wireGuardAvailable = state.wireGuardAvailable,
                 accentColorFlow = viewModel.accentColor,
                 activeTabFocus = topBarFocus,
                 isAppsView = isAppsView,
@@ -389,6 +390,7 @@ private fun TopBarSection(
     tab: NavTab,
     network: NetworkState,
     clock: ClockState,
+    wireGuardAvailable: Boolean,
     accentColorFlow: StateFlow<Int>,
     activeTabFocus: FocusRequester,
     isAppsView: Boolean,
@@ -410,6 +412,7 @@ private fun TopBarSection(
         onTab = onTab,
         isAppsView = isAppsView,
         isAppsLight = isAppsLight,
+        isWireGuardAvailable = wireGuardAvailable,
     )
 }
 
@@ -427,10 +430,13 @@ private fun SettingsDrawerSection(
         network = state.network,
         clock = state.clock,
         developerOptionsAvailable = state.developerOptionsAvailable,
+        wireGuardAvailable = state.wireGuardAvailable,
         hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
+        manualOtaStatusFlow = viewModel.manualOtaStatus,
         accent = accentTokens,
         firstItemFocus = drawerFocus,
         onNetwork = viewModel::openNetworkSettings,
+        onVpn = viewModel::openVpnSettings,
         onAllApps = viewModel::openAllAppsSettings,
         onSystem = viewModel::openSystemSettings,
         onDeveloperOptions = viewModel::openDeveloperOptions,
@@ -442,6 +448,8 @@ private fun SettingsDrawerSection(
         onSaveTmdb = viewModel::saveTmdbApiKey,
         onExport = viewModel::exportBackup,
         onImport = viewModel::importBackup,
+        onCheckUpdates = viewModel::checkForUpdatesManually,
+        onResetManualOta = viewModel::resetManualOtaStatus,
     )
 }
 

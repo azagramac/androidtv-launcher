@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
@@ -62,6 +64,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.azagra.tvlauncher.BuildConfig
+import dev.azagra.tvlauncher.ManualOtaStatus
 import dev.azagra.tvlauncher.R
 import dev.azagra.tvlauncher.data.AppsThemeMode
 import dev.azagra.tvlauncher.data.ClockState
@@ -70,6 +74,7 @@ import dev.azagra.tvlauncher.data.NetworkState
 import dev.azagra.tvlauncher.data.TvLauncherSettings
 import dev.azagra.tvlauncher.ui.theme.DynamicAccentTokens
 import dev.azagra.tvlauncher.ui.theme.TvColors
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Hoja flotante compacta de Ajustes rápidos:
@@ -82,10 +87,13 @@ fun SettingsDrawer(
     network: NetworkState,
     clock: ClockState,
     developerOptionsAvailable: Boolean,
+    wireGuardAvailable: Boolean,
     hasBuiltInTmdbKey: Boolean,
+    manualOtaStatusFlow: StateFlow<ManualOtaStatus>,
     accent: DynamicAccentTokens,
     firstItemFocus: FocusRequester,
     onNetwork: () -> Unit,
+    onVpn: () -> Unit,
     onAllApps: () -> Unit,
     onSystem: () -> Unit,
     onDeveloperOptions: () -> Unit,
@@ -97,6 +105,8 @@ fun SettingsDrawer(
     onSaveTmdb: (apiKey: String) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    onCheckUpdates: (onUpdateFound: () -> Unit) -> Unit,
+    onResetManualOta: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val on = stringResource(R.string.settings_on)
@@ -106,6 +116,13 @@ fun SettingsDrawer(
 
     var showJellyfinDialog by remember { mutableStateOf(false) }
     var showTmdbDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    val versionBadge = remember {
+        val raw = BuildConfig.VERSION_NAME
+        if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+    }
+    val isWireGuardProvider = wireGuardAvailable ||
+        network.vpnInterface?.startsWith("wg", ignoreCase = true) == true
 
     val (netIcon, netLabel, baseNetStatus) = when (network) {
         is NetworkState.Ethernet -> Triple(
@@ -196,6 +213,14 @@ fun SettingsDrawer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(netIcon, contentDescription = null, tint = accentColor, modifier = Modifier.size(15.dp))
+                if (network.isVpnActive) {
+                    Icon(
+                        imageVector = if (isWireGuardProvider) BrandVectors.WireGuard else Icons.Rounded.Lock,
+                        contentDescription = "VPN",
+                        tint = Color(0xFF30D158),
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
                 Text(
                     text = clock.formattedTime,
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
@@ -204,7 +229,7 @@ fun SettingsDrawer(
             }
         }
 
-        // Red y sistema
+        // Red, VPN (WireGuard) y sistema
         ActionRow(
             icon = netIcon,
             text = netLabel,
@@ -214,6 +239,26 @@ fun SettingsDrawer(
             selected = network !is NetworkState.Disconnected,
             accentColor = accentColor,
         )
+        if (wireGuardAvailable || network.isVpnActive) {
+            val vpnTitle = stringResource(
+                if (isWireGuardProvider) R.string.vpn_wireguard else R.string.vpn_generic,
+            )
+            val vpnSubtitle = network.vpnInterface?.let { iface ->
+                stringResource(R.string.vpn_active_tunnel, iface)
+            }
+            val vpnStatus = stringResource(
+                if (network.isVpnActive) R.string.network_connected else R.string.vpn_disconnected,
+            )
+            ActionRow(
+                icon = if (isWireGuardProvider) BrandVectors.WireGuard else Icons.Rounded.Lock,
+                text = vpnTitle,
+                subtitle = vpnSubtitle,
+                onClick = onVpn,
+                trailing = vpnStatus,
+                selected = network.isVpnActive,
+                accentColor = if (network.isVpnActive) Color(0xFF30D158) else accentColor,
+            )
+        }
         ActionRow(Icons.Rounded.Apps, stringResource(R.string.settings_all_apps), onAllApps, accentColor = accentColor)
         ActionRow(Icons.Rounded.Settings, stringResource(R.string.settings_system), onSystem, accentColor = accentColor)
         if (developerOptionsAvailable) {
@@ -308,6 +353,17 @@ fun SettingsDrawer(
                 accentColor = accentColor,
             )
         }
+
+        ActionRow(
+            icon = Icons.Rounded.Info,
+            text = stringResource(R.string.settings_about),
+            onClick = {
+                onResetManualOta()
+                showAboutDialog = true
+            },
+            trailing = versionBadge,
+            accentColor = accentColor,
+        )
     }
 
     if (showJellyfinDialog) {
@@ -331,6 +387,20 @@ fun SettingsDrawer(
             onSave = { key ->
                 onSaveTmdb(key)
                 showTmdbDialog = false
+            },
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutDialog(
+            manualOtaStatusFlow = manualOtaStatusFlow,
+            accentColor = accentColor,
+            onCheckUpdates = {
+                onCheckUpdates { showAboutDialog = false }
+            },
+            onDismiss = {
+                showAboutDialog = false
+                onResetManualOta()
             },
         )
     }

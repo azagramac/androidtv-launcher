@@ -46,6 +46,9 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     private val _apps = MutableStateFlow<List<TvAppInfo>>(emptyList())
     val apps: StateFlow<List<TvAppInfo>> = _apps
 
+    private val _wireGuardPackage = MutableStateFlow<String?>(resolveInstalledWireGuardPackage())
+    val wireGuardPackage: StateFlow<String?> = _wireGuardPackage
+
     private val iconCache = LruCache<String, ImageBitmap>(160)
     private val bannerCache = LruCache<String, ImageBitmap>(160)
     private val accentCache = LruCache<String, Pair<Int, Int>>(160)
@@ -63,6 +66,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         // Ráfagas de eventos de paquetes (instalaciones masivas) se agrupan en una sola recarga.
         scope.launch(Dispatchers.IO) {
             refreshRequests.debounce(250).collect {
+                _wireGuardPackage.value = resolveInstalledWireGuardPackage()
                 _apps.value = load()
                 loadedOnce = true
             }
@@ -84,6 +88,7 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
     fun setUiVisible(visible: Boolean) {
         if (visible) {
             if (receiver == null) register()
+            _wireGuardPackage.value = resolveInstalledWireGuardPackage()
             if (!loadedOnce) refreshRequests.tryEmit(Unit)
         } else {
             receiver?.let { runCatching { appContext.unregisterReceiver(it) } }
@@ -271,6 +276,50 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
         enabled && Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).resolveActivity(pm) != null
     }.getOrDefault(false)
 
+    private fun resolveInstalledWireGuardPackage(): String? {
+        for (pkg in WIREGUARD_PACKAGES) {
+            val found = runCatching {
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            }.isSuccess
+            if (found) return pkg
+        }
+        return null
+    }
+
+    /**
+     * Abre directamente la interfaz Android TV de WireGuard (`TvMainActivity` en `com.wireguard.android`
+     * o `.debug`) si está instalada; en caso contrario cae a los ajustes VPN/Red del sistema.
+     */
+    fun openWireGuardOrVpnSettings() {
+        val pkg = _wireGuardPackage.value ?: resolveInstalledWireGuardPackage()?.also { _wireGuardPackage.value = it }
+        if (pkg != null) {
+            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            val candidates = listOfNotNull(
+                Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                    .setComponent(ComponentName(pkg, WIREGUARD_TV_ACTIVITY))
+                    .addFlags(flags),
+                pm.getLeanbackLaunchIntentForPackage(pkg)?.addFlags(flags),
+                Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(ComponentName(pkg, WIREGUARD_MAIN_ACTIVITY))
+                    .addFlags(flags),
+                pm.getLaunchIntentForPackage(pkg)?.addFlags(flags),
+            )
+            for (intent in candidates) {
+                if (intent.resolveActivity(pm) != null) {
+                    val res = runCatching { appContext.startActivity(intent) }
+                    TvDiagLog.action("openWireGuard", "pkg=$pkg component=${intent.component} ok=${res.isSuccess}")
+                    if (res.isSuccess) return
+                }
+            }
+        }
+        openSystemSettings(
+            Settings.ACTION_VPN_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS,
+        )
+    }
+
     /** Prueba cada Intent en orden y cae a ACTION_SETTINGS si el firmware TV no expone el acceso directo. */
     fun openSystemSettings(vararg actions: String) {
         val candidates = actions.toList() + Settings.ACTION_SETTINGS
@@ -309,6 +358,15 @@ class TvAppRepository(context: Context, private val scope: CoroutineScope) {
             "com.plexapp.android" to (0xFFE5A00D.toInt() to 0xFFFDE047.toInt()),
             "org.xbmc.kodi" to (0xFF17B2E7.toInt() to 0xFF38BDF8.toInt()),
             "tv.twitch.android.app" to (0xFF9146FF.toInt() to 0xFFC084FC.toInt()),
+            "com.wireguard.android" to (0xFFC81D25.toInt() to 0xFFF43F5E.toInt()),
+            "com.wireguard.android.debug" to (0xFFC81D25.toInt() to 0xFFF43F5E.toInt()),
         )
+
+        val WIREGUARD_PACKAGES = listOf(
+            "com.wireguard.android",
+            "com.wireguard.android.debug",
+        )
+        const val WIREGUARD_TV_ACTIVITY = "com.wireguard.android.activity.TvMainActivity"
+        const val WIREGUARD_MAIN_ACTIVITY = "com.wireguard.android.activity.MainActivity"
     }
 }
