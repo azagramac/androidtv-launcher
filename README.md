@@ -33,6 +33,10 @@
 | :---: | :---: |
 | ![Disney+ Home](docs/assets/home-disney.png) | ![TDT Spain Home](docs/assets/home-brand-fallback.png) |
 
+| WireGuard VPN Status Badge | Quick Settings & Active Tunnel |
+| :---: | :---: |
+| ![WireGuard Home Badge](docs/assets/home-wireguard.png) | ![WireGuard Quick Settings](docs/assets/quick-settings-wireguard.png) |
+
 ---
 
 ## ✨ Features
@@ -49,8 +53,8 @@
 ### 📺 Content Providers & Everyday Utilities
 - **Jellyfin (Direct API or Native Android TV):** Connect directly to your local Jellyfin server (**Settings → Content providers → Jellyfin API Key**, HTTP/HTTPS, default port `8096`) for instant loading, or leave it unconfigured to use Android TV's native `TvProvider` channel automatically.
 - **Optional TMDB Catalogs:** Add a free TMDB API key (**Settings → Content providers → TMDB API Key**) to enable text-free backdrops and release carousels for major streaming platforms.
-- **Quick Settings & VPN Indicator:** Displays a compact **VPN** badge next to the network icon only when a VPN (e.g. WireGuard) is active, alongside direct shortcuts to system settings, network, all apps, and one-click JSON backup/restore (`tv_launcher_backup.json`).
-- **Built-In OTA Updates:** Checks GitHub Releases once per reboot without affecting startup, downloads and verifies updates in-app, and preserves all your settings across versions.
+- **Quick Settings, WireGuard VPN & About:** Displays a compact **VPN** badge (with official WireGuard emblem when WireGuard is installed or active) next to the network icon only when a VPN is connected, provides a direct **WireGuard** shortcut in Quick Settings (`TvMainActivity`), includes an **About** screen (installed version, manual OTA update check, open-source licenses with versions, and GitHub link), and offers one-click JSON backup/restore (`tv_launcher_backup.json`).
+- **Built-In OTA Updates:** Checks GitHub Releases once per reboot without affecting startup (plus manual on-demand checks from **Settings → About**), downloads and verifies updates in-app, and preserves all your settings across versions.
 - **Private by Design:** No ads, no analytics, no accounts. External network requests are strictly limited to optional providers you configure and the per-boot OTA check.
 
 ---
@@ -70,7 +74,7 @@ You only need to install the `.apk` manually **once**. From that point on, **fut
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.4-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.5-release.apk
 adb -s <TV_BOX_IP>:5555 shell pm grant dev.azagra.tvlauncher android.permission.READ_TV_LISTINGS
 adb -s <TV_BOX_IP>:5555 shell cmd package set-home-activity dev.azagra.tvlauncher/.MainActivity
 adb -s <TV_BOX_IP>:5555 shell input keyevent KEYCODE_HOME

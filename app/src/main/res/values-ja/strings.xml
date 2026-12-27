@@ -81,4 +81,13 @@
     <string name="ota_installing">インストールを準備中…</string>
     <string name="ota_permission_needed">設定で不明なアプリのインストールを許可してから「今すぐインストール」を押してください。</string>
     <string name="ota_download_error">アップデートをダウンロードできませんでした (%1$s)。</string>
+    <string name="vpn_disconnected">未接続</string>
+    <string name="vpn_active_tunnel">有効なトンネル • %1$s</string>
+    <string name="settings_about">アプリについて</string>
+    <string name="about_installed_version">インストール済みバージョン: %1$s</string>
+    <string name="about_check_updates">アップデートを確認</string>
+    <string name="about_checking_updates">確認中…</string>
+    <string name="about_up_to_date">最新です</string>
+    <string name="about_check_error">確認できませんでした</string>
+    <string name="about_licenses_title">オープンソースライセンス</string>
 </resources>

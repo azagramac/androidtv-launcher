@@ -26,7 +26,7 @@ class TvLauncherContainer(app: Application) {
     val settings = TvSettingsStore(app)
     val apps = TvAppRepository(app, scope)
     val previews = TvPreviewRepository(app)
-    val network = NetworkStatusRepository(app)
+    val network = NetworkStatusRepository(app, scope)
     val clock = SystemClockRepository(app)
     val ota = OtaUpdateRepository(app)
 

@@ -26,9 +26,22 @@ android {
         applicationId = "dev.azagra.tvlauncher"
         minSdk = 34
         targetSdk = 34
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1010401
-        versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.1.4"
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1010501
+        versionName = (findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.1.5"
         buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "LIB_KOTLIN_VERSION", "\"${libs.versions.kotlin.get()}\"")
+        buildConfigField("String", "LIB_COROUTINES_VERSION", "\"${libs.versions.coroutines.get()}\"")
+        buildConfigField("String", "LIB_COMPOSE_BOM_VERSION", "\"${libs.versions.composeBom.get()}\"")
+        buildConfigField("String", "LIB_MATERIAL3_VERSION", "\"${libs.versions.material3.get()}\"")
+        buildConfigField("String", "LIB_TV_MATERIAL_VERSION", "\"${libs.versions.tvMaterial.get()}\"")
+        buildConfigField("String", "LIB_COIL_VERSION", "\"${libs.versions.coil3.get()}\"")
+        buildConfigField("String", "LIB_CORE_KTX_VERSION", "\"${libs.versions.coreKtx.get()}\"")
+        buildConfigField("String", "LIB_ACTIVITY_COMPOSE_VERSION", "\"${libs.versions.activityCompose.get()}\"")
+        buildConfigField("String", "LIB_LIFECYCLE_VERSION", "\"${libs.versions.lifecycle.get()}\"")
+        buildConfigField("String", "LIB_DATASTORE_VERSION", "\"${libs.versions.datastore.get()}\"")
+        buildConfigField("String", "LIB_TVPROVIDER_VERSION", "\"${libs.versions.tvProvider.get()}\"")
+        buildConfigField("String", "LIB_PALETTE_VERSION", "\"${libs.versions.palette.get()}\"")
+        buildConfigField("String", "LIB_PROFILEINSTALLER_VERSION", "\"${libs.versions.profileinstaller.get()}\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

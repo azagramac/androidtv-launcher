@@ -272,6 +272,13 @@ sealed interface OtaInstallResult {
     data class Failed(val reason: String) : OtaInstallResult
 }
 
+@Immutable
+sealed interface ManualOtaCheckOutcome {
+    data class UpdateAvailable(val result: OtaCheckResult) : ManualOtaCheckOutcome
+    data object UpToDate : ManualOtaCheckOutcome
+    data object Error : ManualOtaCheckOutcome
+}
+
 /**
  * Repositorio OTA sobre GitHub Releases (`azagramac/androidtv-launcher`):
  *  - Comprobación única por reinicio (`checkedThisBoot` en RAM) a los 5 min de encendido.
@@ -371,6 +378,53 @@ class OtaUpdateRepository(
             "installed=$installedVersionName remote=$remoteTag stableOpt=${result.stableSwitchOption?.tagName ?: "none"} show=$show",
         )
         if (show) result else null
+    }
+
+    /**
+     * Comprobación manual bajo demanda desde "Ajustes rápidos -> Acerca de":
+     * ignora la ventana de omisión de 48 h y `checkedThisBoot`, manteniendo intacta la protección NAND de `.version`.
+     */
+    suspend fun checkNow(
+        installedVersionName: String,
+        installedVersionCode: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ManualOtaCheckOutcome = withContext(Dispatchers.IO) {
+        val installed = OtaVersion.parse(installedVersionName) ?: return@withContext ManualOtaCheckOutcome.Error
+        val releases = fetchReleases(installed.isPreRelease) ?: return@withContext ManualOtaCheckOutcome.Error
+        checkedThisBoot = true
+
+        val existing = readVersionState()
+        val result = OtaReleaseSelector.select(
+            installed = installed,
+            installedVersionCode = installedVersionCode,
+            releases = releases,
+        )
+        if (result == null) {
+            val nextState = OtaVersionFileState(
+                installedVersion = installedVersionName,
+                checkedAtMs = nowMs,
+                updateAvailable = false,
+                remoteVersion = "",
+                dismissed = false,
+                dismissedAtMs = 0L,
+            )
+            writeVersionStateIfChanged(existing, nextState)
+            TvDiagLog.action("otaManualUpToDate", "installed=$installedVersionName")
+            return@withContext ManualOtaCheckOutcome.UpToDate
+        }
+
+        val remoteTag = result.primaryUpdate.tagName
+        val nextState = OtaVersionFileState(
+            installedVersion = installedVersionName,
+            checkedAtMs = nowMs,
+            updateAvailable = true,
+            remoteVersion = remoteTag,
+            dismissed = false,
+            dismissedAtMs = 0L,
+        )
+        writeVersionStateIfChanged(existing, nextState)
+        TvDiagLog.action("otaManualUpdateFound", "installed=$installedVersionName remote=$remoteTag")
+        ManualOtaCheckOutcome.UpdateAvailable(result)
     }
 
     /** Registra la omisión de 48 h en `filesDir/.version` al pulsar "Omitir". */

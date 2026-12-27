@@ -62,7 +62,7 @@
     <string name="action_save">Guardar</string>
     <string name="action_clear">Borrar</string>
     <string name="action_cancel">Cancelar</string>
-    <string name="settings_apps_theme">Tema en Aplicaciones</string>
+    <string name="settings_apps_theme">Tema</string>
     <string name="settings_apps_theme_sub_auto">Amanecer / anochecer automático</string>
     <string name="theme_mode_auto">Automático</string>
     <string name="theme_mode_dark">Modo oscuro</string>
@@ -81,4 +81,13 @@
     <string name="ota_installing">Preparando instalación…</string>
     <string name="ota_permission_needed">Activa el permiso para instalar aplicaciones en Ajustes y pulsa Instalar ahora.</string>
     <string name="ota_download_error">No se ha podido descargar la actualización (%1$s).</string>
+    <string name="vpn_disconnected">Desconectado</string>
+    <string name="vpn_active_tunnel">Túnel activo • %1$s</string>
+    <string name="settings_about">Acerca de</string>
+    <string name="about_installed_version">Versión instalada: %1$s</string>
+    <string name="about_check_updates">Comprobar actualizaciones</string>
+    <string name="about_checking_updates">Comprobando…</string>
+    <string name="about_up_to_date">Última versión</string>
+    <string name="about_check_error">Error al comprobar</string>
+    <string name="about_licenses_title">Licencias de código abierto</string>
 </resources>

@@ -379,7 +379,7 @@ fun AppDockCard(
                         if (it.isFocused) onFocused(app)
                     }
                     .onKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyUp && e.key == Key.Menu) {
+                        if (!isMoving && e.type == KeyEventType.KeyUp && e.key == Key.Menu) {
                             onMenu(app)
                             true
                         } else {
@@ -398,10 +398,14 @@ fun AppDockCard(
                                 TvDiagLog.action("cardClickSuppressed", "pkg=${app.packageName} elapsedMs=$elapsed")
                             }
                         },
-                        onLongClick = {
-                            lastLongClickAt = SystemClock.uptimeMillis()
-                            TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
-                            onMenu(app)
+                        onLongClick = if (isMoving) {
+                            null
+                        } else {
+                            {
+                                lastLongClickAt = SystemClock.uptimeMillis()
+                                TvDiagLog.action("cardLongClick", "pkg=${app.packageName}")
+                                onMenu(app)
+                            }
                         },
                     ),
             ) {
@@ -508,6 +512,8 @@ fun AppDock(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val requesters = remember { HashMap<String, FocusRequester>() }
+    var sawMoveFinishKeyDown by remember(movingPackage) { mutableStateOf(false) }
+    var lastMoveStoppedAtMs by remember { mutableLongStateOf(0L) }
 
     focusController.fallbackRequester = firstItemFocus
     focusController.visibleKeysProvider = {
@@ -580,6 +586,11 @@ fun AppDock(
                     .then(if (!isMoving) Modifier.focusProperties { up = resolveUpFocus() } else Modifier)
                     .onPreviewKeyEvent { e ->
                         if (isMoving) {
+                            val isCommitKey = e.key == Key.DirectionCenter ||
+                                e.key == Key.Enter ||
+                                e.key == Key.NumPadEnter ||
+                                e.key == Key.Back ||
+                                e.key == Key.Escape
                             when {
                                 e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft -> {
                                     onMove(app.packageName, -1)
@@ -589,13 +600,23 @@ fun AppDock(
                                     onMove(app.packageName, +1)
                                     true
                                 }
-                                e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                                e.type == KeyEventType.KeyDown && isCommitKey -> {
+                                    // Consume KeyDown (incluidas repeticiones) para que CombinedClickableNode
+                                    // jamás inicie su temporizador interno de long-click al confirmar la posición.
+                                    sawMoveFinishKeyDown = true
                                     true
                                 }
-                                e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.Back) -> {
-                                    onStopMoving()
+                                e.type == KeyEventType.KeyUp && isCommitKey -> {
+                                    if (sawMoveFinishKeyDown) {
+                                        sawMoveFinishKeyDown = false
+                                        lastMoveStoppedAtMs = SystemClock.uptimeMillis()
+                                        onStopMoving()
+                                    }
                                     true
                                 }
+                                e.key == Key.DirectionUp || e.key == Key.DirectionDown ||
+                                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight ||
+                                    e.key == Key.Menu -> true
                                 else -> false
                             }
                         } else if (e.type == KeyEventType.KeyDown) {
@@ -646,8 +667,22 @@ fun AppDock(
                         focusController.lastFocusedKey = it.key
                         onFocused(it)
                     },
-                    onClick = { if (isMoving) onStopMoving() else onClick(it) },
-                    onMenu = { if (!isMoving) onMenu(it) },
+                    onClick = {
+                        if (isMoving) {
+                            lastMoveStoppedAtMs = SystemClock.uptimeMillis()
+                            onStopMoving()
+                        } else {
+                            onClick(it)
+                        }
+                    },
+                    onMenu = {
+                        val sinceStop = SystemClock.uptimeMillis() - lastMoveStoppedAtMs
+                        if (!isMoving && sinceStop > 500L) {
+                            onMenu(it)
+                        } else {
+                            TvDiagLog.action("cardMenuSuppressed", "pkg=${it.packageName} isMoving=$isMoving sinceStopMs=$sinceStop")
+                        }
+                    },
                     modifier = baseMod,
                     isMoving = isMoving,
                     showLabel = false,

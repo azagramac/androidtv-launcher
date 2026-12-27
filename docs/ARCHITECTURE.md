@@ -1,4 +1,4 @@
-# Architecture & Performance Reference (`v1.1.4`)
+# Architecture & Performance Reference (`v1.1.5`)
 
 Technical documentation for **Android TV Launcher** (`dev.azagra.tvlauncher`), engineered for **60 Hz / 60 FPS (< 16.67 ms/frame)** operation on Android TV 14+ devices — profiled and tuned on the **Nokia Streaming Box 8010** (Amlogic S905X4-K, Mali-G31 MP2, 4 GB RAM, `1920×1080 @ 60.00 Hz`).
 
@@ -32,10 +32,10 @@ TvLauncherApp (Manual DI + Coil 3 RAM-Only SingletonImageLoader)
      ├─ TvAppRepository          PackageManager (IO, load-once + ACTION_PACKAGE_* receiver) + LruCache (icon/banner/accent pair)
      ├─ TvPreviewRepository      TMDB-first for streaming apps -> native TvProvider (Jellyfin movies > series/episodes, silent diff) -> RAM LruCache
      │   └─ TmdbCatalogRepository  Parallel /discover/tv + /discover/movie (watch_region=ES, es-ES; w780 cards, w1280/original wallpapers)
-     ├─ NetworkStatusRepository  Default NetworkCallback (Ethernet / Wi-Fi RSSI) + TRANSPORT_VPN callback (WireGuard)
+     ├─ NetworkStatusRepository  Shared StateFlow: Default + NOT_VPN Physical + clearCapabilities() TRANSPORT_VPN + tun*/wg* fallback
      ├─ SystemClockRepository    BroadcastReceiver (TIME_TICK / TIME_CHANGED / TIMEZONE_CHANGED) + SolarSchedule (Auto Dark/Light)
      ├─ TvSettingsStore          DataStore Preferences (no-op guarded writes)
-     └─ OtaUpdateRepository      GitHub Releases OTA (once/boot +5 min, .version flat state, FileProvider + safe TV 14 install)
+     └─ OtaUpdateRepository      GitHub Releases OTA (once/boot +5 min + manual About check, .version flat state, FileProvider)
           │
           ▼
 TvLauncherViewModel
@@ -148,4 +148,4 @@ Measured via [`tools/bench.py`](../tools/bench.py) (`--series 3 --settle 5`, `du
 1. **Coil 3 RAM-Only Cache:** `.diskCache { null }` + `CachePolicy.DISABLED`; 25% heap RAM cache.
 2. **Flat `.version` OTA state:** Written atomically only when `installed_version`, `update_available`, `remote_version`, or `dismissed` changes.
 3. **No-Op Write Guards:** `TvSettingsStore` and `TvBackupManager` skip redundant disk writes; per-key `[KEY]` logs in `TvDiagLog` are gated behind `Log.isLoggable(TAG, Log.VERBOSE)`.
-4. **Supported Locales:** `en` (default), `es`, `es-rES`, `fr`, `de`, `pt`, `it`, `zh`, `ja` (73/73 strings translated across all 8 locales).
+4. **Supported Locales:** `en` (default), `es`, `es-rES`, `fr`, `de`, `pt`, `it`, `zh`, `ja` (85/85 strings translated across all 8 locales).

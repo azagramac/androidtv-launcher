@@ -42,7 +42,7 @@ If you are installing the APK for the first time directly on your Android TV 14+
 
 ```bash
 adb connect <TV_BOX_IP>:5555
-adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.4-release.apk
+adb -s <TV_BOX_IP>:5555 install -r androidtv-launcher-v1.1.5-release.apk
 ```
 
 *(Local build output: `app/build/outputs/apk/release/AndroidTvLauncher-release.apk`.)*

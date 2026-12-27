@@ -3,11 +3,14 @@ package dev.azagra.tvlauncher
 import android.content.ComponentCallbacks2
 import dev.azagra.tvlauncher.data.AppsThemeMode
 import dev.azagra.tvlauncher.data.IconContainerStyle
+import dev.azagra.tvlauncher.data.NetworkStatusRepository
 import dev.azagra.tvlauncher.data.SolarSchedule
 import dev.azagra.tvlauncher.data.TvBackupManager
 import dev.azagra.tvlauncher.data.TvLauncherSettings
 import dev.azagra.tvlauncher.data.TvPreviewRepository
 import dev.azagra.tvlauncher.data.rssiToLevel
+import dev.azagra.tvlauncher.ui.components.OPEN_SOURCE_LIBRARIES
+import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -93,5 +96,55 @@ class SettingsAndSignalTest {
         assertFalse(TvPreviewRepository.isCatalogAgeExpired(loadedAtElapsedMs = null, nowElapsedMs = ttl * 2))
         assertFalse(TvPreviewRepository.isCatalogAgeExpired(loadedAtElapsedMs = 1_000L, nowElapsedMs = 1_000L + ttl - 1L))
         assertTrue(TvPreviewRepository.isCatalogAgeExpired(loadedAtElapsedMs = 1_000L, nowElapsedMs = 1_000L + ttl))
+    }
+
+    @Test
+    fun wireGuardAndVpnInterfaceFilterAcceptsRealTunnelsAndRejectsKernelDummies() {
+        // Túneles reales: GoBackend (tun0, tun1) y WgQuickBackend (wg0, wg-tv, perfil L3 POINTOPOINT)
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("tun0"))
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("tun1"))
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("wg0"))
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("wg-home"))
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("utun0"))
+        assertTrue(NetworkStatusRepository.isVpnTunnelInterfaceName("mullvad-es1", isPointToPoint = true))
+        assertFalse(NetworkStatusRepository.isVpnTunnelInterfaceName("mullvad-es1", isPointToPoint = false))
+
+        // Interfaces del sistema/kernel presentes en Nokia 8010 / Android 14 (jamás deben dar falso positivo)
+        val systemNonVpn = listOf(
+            "lo", "eth0", "wlan0", "p2p0", "tunl0", "v4-eth0", "v4-wlan0", "clat4",
+            "dummy0", "ifb0", "sit0", "gre0", "gretap0", "erspan0", "ip_vti0",
+            "ip6_vti0", "ip6tnl0", "ip6gre0", "rmnet_data0", "ccmni0",
+        )
+        for (iface in systemNonVpn) {
+            assertFalse("Expected $iface to be rejected", NetworkStatusRepository.isVpnTunnelInterfaceName(iface, isPointToPoint = false))
+            assertFalse("Expected $iface (p2p) to be rejected", NetworkStatusRepository.isVpnTunnelInterfaceName(iface, isPointToPoint = true))
+        }
+
+        // Validación de direcciones IP asignadas al túnel
+        assertFalse(NetworkStatusRepository.hasUsableTunnelAddress(emptyList()))
+        assertFalse(
+            NetworkStatusRepository.hasUsableTunnelAddress(
+                listOf(
+                    InetAddress.getByName("127.0.0.1"),
+                    InetAddress.getByName("fe80::1"),
+                    InetAddress.getByName("0.0.0.0"),
+                ),
+            ),
+        )
+        assertTrue(NetworkStatusRepository.hasUsableTunnelAddress(listOf(InetAddress.getByName("10.8.0.2"))))
+        assertTrue(NetworkStatusRepository.hasUsableTunnelAddress(listOf(InetAddress.getByName("fd42:42:42::2"))))
+    }
+
+    @Test
+    fun aboutOpenSourceLibrariesCarryValidCompileTimeVersions() {
+        assertTrue(OPEN_SOURCE_LIBRARIES.isNotEmpty())
+        for (lib in OPEN_SOURCE_LIBRARIES) {
+            assertTrue(lib.name.isNotBlank())
+            assertTrue(lib.artifact.isNotBlank())
+            assertTrue("Missing version for ${lib.name}", lib.version.isNotBlank())
+            assertTrue(lib.license.isNotBlank())
+        }
+        assertEquals("1.1.5", BuildConfig.VERSION_NAME)
+        assertEquals(1_010_501, BuildConfig.VERSION_CODE)
     }
 }

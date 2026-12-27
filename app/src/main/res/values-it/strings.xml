@@ -62,7 +62,7 @@
     <string name="action_save">Salva</string>
     <string name="action_clear">Cancella</string>
     <string name="action_cancel">Annulla</string>
-    <string name="settings_apps_theme">Tema vista App</string>
+    <string name="settings_apps_theme">Tema</string>
     <string name="settings_apps_theme_sub_auto">Alba / tramonto automatico</string>
     <string name="theme_mode_auto">Auto</string>
     <string name="theme_mode_dark">Scuro</string>
@@ -81,4 +81,13 @@
     <string name="ota_installing">Preparazione dell\'installazione…</string>
     <string name="ota_permission_needed">Consenti app sconosciute nelle Impostazioni, poi premi Installa ora.</string>
     <string name="ota_download_error">Impossibile scaricare l\'aggiornamento (%1$s).</string>
+    <string name="vpn_disconnected">Disconnesso</string>
+    <string name="vpn_active_tunnel">Tunnel attivo • %1$s</string>
+    <string name="settings_about">Informazioni</string>
+    <string name="about_installed_version">Versione installata: %1$s</string>
+    <string name="about_check_updates">Controlla aggiornamenti</string>
+    <string name="about_checking_updates">Verifica in corso…</string>
+    <string name="about_up_to_date">Aggiornato</string>
+    <string name="about_check_error">Errore di verifica</string>
+    <string name="about_licenses_title">Licenze open source</string>
 </resources>

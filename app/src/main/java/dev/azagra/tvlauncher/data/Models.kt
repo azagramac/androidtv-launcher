@@ -73,16 +73,28 @@ sealed interface AppHomePreviewState {
 
 sealed interface NetworkState {
     val isVpnActive: Boolean
+    /** Interfaz activa del túnel VPN (p. ej. "tun0" en WireGuard GoBackend o "wg0" en kernel), o null. */
+    val vpnInterface: String?
 
     @Immutable
-    data class Disconnected(override val isVpnActive: Boolean = false) : NetworkState
+    data class Disconnected(
+        override val isVpnActive: Boolean = false,
+        override val vpnInterface: String? = null,
+    ) : NetworkState
 
     @Immutable
-    data class Ethernet(override val isVpnActive: Boolean = false) : NetworkState
+    data class Ethernet(
+        override val isVpnActive: Boolean = false,
+        override val vpnInterface: String? = null,
+    ) : NetworkState
 
     /** level en 0..4 */
     @Immutable
-    data class Wifi(val level: Int, override val isVpnActive: Boolean = false) : NetworkState
+    data class Wifi(
+        val level: Int,
+        override val isVpnActive: Boolean = false,
+        override val vpnInterface: String? = null,
+    ) : NetworkState
 }
 
 @Immutable
